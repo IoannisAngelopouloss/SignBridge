@@ -1,216 +1,370 @@
 # SignBridge
 
-**An open-source, offline-first computer-vision foundation for two-way Greek Sign Language (GSL / Ελληνική Νοηματική Γλώσσα) communication.**
+**An offline-first, open-source computer-vision foundation for Greek
+Sign Language (GSL) communication.**
 
-SignBridge's long-term goal is to help deaf people take part in online meetings: speech → subtitles → sign avatar in one direction, and webcam signing → text/speech in the other, while respecting the *grammar* of sign language rather than mapping words to gestures.
+SignBridge is an early-stage desktop project exploring how computer
+vision and machine learning can support more accessible communication
+between Deaf and hearing people. Its long-term vision is two-way
+communication in online meetings: speech-to-text and sign-language
+output in one direction, and sign recognition with text or speech output
+in the other.
 
-> **Status: v0.1.0 — Stage 1 only.** This release is a native desktop tool that tracks both hands from your webcam, shows the 21 landmarks per hand live, and records landmark data for future machine-learning training. **It does not recognise signs yet.** See the [roadmap](#roadmap).
+> **Current release: v0.1.0 --- Stage 1.** SignBridge currently tracks
+> hands through a webcam, visualises their 21 landmarks in real time,
+> and records landmark data for future machine-learning work. **It does
+> not recognise or translate sign language yet.**
 
-## Features (Stage 1)
+------------------------------------------------------------------------
 
-- Native desktop app (PySide6) — no browser, no cloud; everything runs locally.
-- Live webcam feed with MediaPipe **Hand Landmarker** (Tasks API): up to two hands, 21 landmarks each, skeleton overlay, Left = cyan / Right = amber.
-- Live panels: hands detected, per-hand confidence, FPS, camera resolution, and a table of all 21 landmarks (index, name, x, y, z).
-- Landmark recording with timestamps → **JSON** and **CSV** export. Raw video is never recorded or stored.
-- Camera work runs in a background thread; the GUI never freezes. The webcam is released on Stop and on exit.
-- Settings: camera index, max hands, detection/presence/tracking confidence, resolution, mirror preview.
+## Project at a glance
 
-## Requirements
+-   **Platform:** Native desktop application
+-   **Language:** Python
+-   **Interface:** PySide6
+-   **Computer vision:** OpenCV and MediaPipe Hand Landmarker
+-   **Data:** JSON and CSV landmark exports
+-   **Execution:** Local and offline after the hand model is downloaded
+-   **Current focus:** Reliable hand tracking and dataset foundations
 
-- **Python 3.10 – 3.12** (3.11 recommended). Developed and tested on 3.12.
-- A webcam, and about 100 MB of disk space for dependencies plus the model.
-- macOS (Intel / Apple Silicon), Windows 10+, or Linux (X11/Wayland with a working Qt platform plugin).
+## Current features
+
+-   Live webcam capture with support for up to two hands.
+-   MediaPipe Hand Landmarker detection using the Tasks API in VIDEO
+    mode.
+-   Visual hand-skeleton overlay with 21 landmarks per detected hand.
+-   Live hand-detection status, confidence, FPS and camera-resolution
+    indicators.
+-   Landmark table showing each point's index, name and normalised `x`,
+    `y` and `z` coordinates.
+-   Recording of landmark data with timestamps.
+-   JSON and CSV export.
+-   Background camera processing so the interface remains responsive.
+-   Camera and tracking settings, including camera index, maximum hands,
+    confidence thresholds, resolution and mirrored preview.
+-   Local-first processing: raw webcam video is not recorded or stored
+    by the application.
+
+## Screenshots
+
+Screenshots will be added here as the application interface is prepared
+for public release.
+
+Suggested captures: 1. Main window with the live webcam feed and hand
+skeleton. 2. Landmark panel showing the 21 points for a detected hand.
+3. Recording and export workflow.
+
+## Technology stack
+
+  Component              Technology                  Purpose
+  ---------------------- --------------------------- ------------------------------------
+  Desktop UI             PySide6                     Native application interface
+  Hand tracking          MediaPipe Hand Landmarker   Detects hand landmarks
+  Camera and drawing     OpenCV                      Webcam frames and skeleton overlay
+  Numerical operations   NumPy                       Image and landmark operations
+  Data export            Python JSON / CSV           Stores recorded landmark data
+  Testing                pytest                      Automated test suite
+
+## Architecture
+
+The codebase is organised into layers so that computer-vision and data
+components can be reused by future training tools without depending on
+the desktop UI.
+
+``` text
+src/signbridge/
+├── main.py                 # Application entry point
+├── core/                   # Configuration and shared constants
+├── camera/
+│   ├── camera_manager.py   # Camera lifecycle and frame capture
+│   └── camera_worker.py    # Background capture and processing thread
+├── vision/
+│   ├── landmarks.py        # Immutable landmark and frame data models
+│   ├── hand_tracker.py     # MediaPipe Hand Landmarker integration
+│   └── drawing.py          # Hand skeleton visualisation
+├── data/
+│   ├── schemas.py          # Export schemas and session metadata
+│   ├── recorder.py         # In-memory landmark recording
+│   └── exporter.py         # JSON and CSV export
+├── ui/                     # Main window, panels, settings and styles
+└── utils/
+    └── logger.py           # Logging utilities
+```
+
+### Data flow
+
+``` text
+Webcam
+  |
+  v
+CameraManager
+  |
+  v
+CameraWorker (background thread)
+  |
+  v
+HandTracker (MediaPipe)
+  |
+  v
+FrameData
+  |------------------------------|
+  v                              v
+Recorder / UI panels        Skeleton drawing
+                                 |
+                                 v
+                            Camera preview
+```
+
+### Design principles
+
+-   **Separation of concerns:** UI, camera, vision and data
+    responsibilities are kept separate.
+-   **Thread safety:** Camera and tracking resources are owned by the
+    worker thread. Immutable frame data and detached image copies cross
+    thread boundaries through Qt signals.
+-   **Reusable foundations:** The `vision/` and `data/` layers do not
+    depend on Qt.
+-   **Responsive interface:** Preview updates can be throttled without
+    intentionally dropping recorded frame results.
+-   **Privacy-conscious collection:** Video is not saved; landmark
+    recording begins only when the user starts a recording.
+
+For more detail, see [`docs/architecture.md`](docs/architecture.md).
 
 ## Installation
 
-```bash
+### Requirements
+
+-   Python **3.10--3.12** (Python 3.12 is the tested version for this
+    release).
+-   A working webcam.
+-   macOS, Windows 10+, or Linux with a supported Qt environment.
+-   Internet access for the initial hand-model download.
+
+### 1. Clone the repository
+
+Replace the placeholder URL with the repository's actual GitHub URL.
+
+``` bash
 git clone https://github.com/<your-username>/signbridge.git
 cd signbridge
 ```
 
-### 1. Create and activate a virtual environment
+### 2. Create and activate a virtual environment
 
-| OS | Create | Activate |
-|---|---|---|
-| macOS / Linux | `python3 -m venv .venv` | `source .venv/bin/activate` |
-| Windows (PowerShell) | `py -3.11 -m venv .venv` | `.venv\Scripts\Activate.ps1` |
-| Windows (cmd) | `py -3.11 -m venv .venv` | `.venv\Scripts\activate.bat` |
+**macOS / Linux**
 
-Your prompt should now start with `(.venv)`. If PowerShell blocks activation, run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once.
+``` bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+```
 
-### 2. Install SignBridge
+**Windows PowerShell**
 
-```bash
-pip install --upgrade pip
+``` powershell
+py -3.12 -m venv .venv
+.venv\Scripts\Activate.ps1
+```
+
+### 3. Install the project
+
+``` bash
+python -m pip install --upgrade pip
 pip install -e ".[dev]"
 ```
 
-### 3. Download the hand model (the only step that needs internet)
+### 4. Download the hand model
 
-```bash
+``` bash
 python scripts/setup_model.py
 ```
 
-This saves Google's official `hand_landmarker.task` (float16) to `assets/models/`. Afterwards SignBridge works fully offline. Behind a proxy or offline machine? Download the file manually from the URL printed by the script and place it at `assets/models/hand_landmarker.task`, or point `SIGNBRIDGE_MODEL_PATH` at it.
+The script downloads the MediaPipe Hand Landmarker model to
+`assets/models/`. This is the only required internet-dependent setup
+step; the application can then run locally.
 
-### 4. Run
+### 5. Launch SignBridge
 
-```bash
-signbridge            # installed entry point
-# or
+``` bash
+signbridge
+```
+
+Alternatively:
+
+``` bash
 python -m signbridge
 ```
 
-### 5. Run the tests
+## Running tests
 
-```bash
-pytest
+Run the automated test suite from the repository root:
+
+``` bash
+python -m pytest -v
 ```
 
-One test (`test_real_model_runs_on_blank_frame`) is skipped until the model has been downloaded.
+**Latest reported local test result:** 27 tests passed in 1.76 seconds
+on Python 3.12.10.
 
-## Using the app
+  Test area                     Passed
+  --------------------------- --------
+  Camera                             3
+  Constants & configuration         11
+  Data                               5
+  UI                                 3
+  Vision                             5
+  **Total**                     **27**
 
-1. Click **Start Camera**. The top bar shows camera and detection status.
-2. Hold one or both hands in view. You'll see skeletons, the live coordinate table (Left / Right tabs), confidence and FPS.
-3. Click **Start Recording** to capture landmarks (frames without hands are recorded as empty frames by default, so timing gaps are preserved). **Stop Recording** ends it.
-4. **Export JSON** / **Export CSV** write the last recording; the file dialog defaults to `datasets/exports/`.
-5. **Stop Camera** or closing the window releases the webcam. If you have unexported data, the app asks before quitting.
+The real-model blank-frame test is skipped until the model has been
+downloaded. Test results can vary as the codebase changes; run the suite
+locally to verify the current checkout.
 
-A recording stops automatically at 18,000 frames (~10 minutes at 30 FPS) to protect memory; this is configurable in `AppConfig.max_recording_frames`.
+## Using the application
 
-### Mirror view and left/right hands
+1.  Launch SignBridge.
+2.  Select **Start Camera**.
+3.  Position one or both hands in the camera view.
+4.  Inspect the live skeleton overlay, confidence indicators and
+    landmark table.
+5.  Select **Start Recording** to record landmark data.
+6.  Select **Stop Recording** when finished.
+7.  Export the session as JSON or CSV.
 
-The preview is mirrored by default, like a selfie camera. MediaPipe is always fed the **unmirrored** camera image, for which it reports the *subject's own* left and right hand (per the [official docs](https://developers.google.com/edge/mediapipe/solutions/vision/hand_landmarker/python); mirrored input would swap the labels). Therefore:
+The application releases the webcam when the camera is stopped or the
+window closes. If there is unexported recording data, the application
+asks before quitting.
 
-- "Left" always means **your** left hand.
-- Exported coordinates are in the **unmirrored camera image**, normalised to `[0, 1]`. Only the on-screen preview is flipped (drawing handles this).
+## Landmark data and exports
 
-## Camera permission troubleshooting
+SignBridge exports landmark recordings in JSON and CSV formats.
 
-**macOS**
-- The first launch should trigger a camera prompt for the app you started it from (Terminal, iTerm, VS Code, PyCharm…). If you clicked *Don't Allow*, go to **System Settings → Privacy & Security → Camera**, enable that app, and **fully quit and restart** it.
-- If no prompt ever appears: `tccutil reset Camera` in Terminal, then try again.
-- Camera shows black / "delivered no frames": another app (Zoom, FaceTime, a browser tab) may be using it. Close it.
-- Multiple cameras (including iPhone Continuity Camera): change **Camera index** in *Settings*.
+-   **JSON** preserves session metadata, frame timestamps, frame
+    numbers, hand labels, confidence values and landmark coordinates. It
+    also preserves frames in which no hands were detected.
+-   **CSV** uses a long format with one row per landmark, making it
+    convenient for data analysis and future machine-learning pipelines.
 
-**Windows**
-- **Settings → Privacy & security → Camera**: turn on *Camera access* and *Let desktop apps access your camera*.
-- Close other apps that hold the camera (Teams, Zoom, Camera app).
+Coordinates are normalised to the camera image. The preview is mirrored
+by default, but MediaPipe receives the unmirrored image so that
+left/right labels remain consistent with the subject's own hands.
 
-**Linux**
-- Check `ls /dev/video*`. Add yourself to the `video` group: `sudo usermod -aG video $USER`, then log out/in.
-- If the app fails with *"could not load the Qt platform plugin xcb"*: `sudo apt install libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0` (Debian/Ubuntu names).
+Landmark coordinates can still be personal data. Obtain informed consent
+before collecting data from other people, use appropriate access
+controls, and avoid publishing identifiable recordings or datasets
+without permission.
 
-**All platforms:** a "camera disconnected" message appears if the device stops delivering frames (e.g. unplugged). Press **Start Camera** again after reconnecting.
+## Privacy and limitations
 
-## Exported data formats
+SignBridge is designed to process camera frames locally. It does not
+record or store raw video. Landmark data is recorded only after the user
+starts recording and is written to files when exported.
 
-Format version: `schema_version = "1.0"`. Coordinates are rounded to 6 decimals. `z` is depth relative to the wrist (smaller = closer to the camera).
+Current limitations include:
 
-### JSON (lossless; includes empty frames and metadata)
+-   **No sign recognition yet:** landmark detection is not the same as
+    recognising a sign.
+-   **No translation yet:** the current release does not translate GSL
+    into Greek sentences.
+-   **Hands only:** hand landmarks cannot represent all grammatical
+    information in sign languages, including facial expressions and body
+    or head movement.
+-   **Environment sensitivity:** lighting, occlusion and overlapping
+    hands can affect tracking.
+-   **Hardware dependence:** processing speed depends on the computer
+    and camera settings.
 
-```jsonc
-{
-  "schema_version": "1.0",
-  "metadata": {
-    "session_id": "3f2c…",
-    "created_at": "2026-12-08T10:15:00+00:00",
-    "app": "SignBridge", "app_version": "0.1.0",
-    "schema_version": "1.0",
-    "modalities": ["hands"],
-    "source": { "camera_index": 0, "resolution": "1280 × 720", "display_mirrored": true, "...": "..." },
-    "dataset": { "participant_id": null, "sign_label": null, "video_id": null, "consent": null, "notes": null },
-    "frame_count": 412
-  },
-  "frames": [
-    {
-      "timestamp": 1730000004.166667,
-      "frame_number": 125,
-      "hands": [
-        {
-          "handedness": "Left",
-          "confidence": 0.98,
-          "landmarks": [
-            { "index": 0, "name": "WRIST",     "x": 0.2,  "y": 0.3,  "z": -0.0 },
-            { "index": 1, "name": "THUMB_CMC", "x": 0.22, "y": 0.31, "z": -0.001 }
-            // … all 21 landmarks are present in the real file
-          ]
-        }
-      ]
-    }
-  ]
-}
-```
-
-A frame without hands has `"hands": []`. `timestamp` is Unix time in seconds; `frame_number` counts from 1 since the camera started.
-
-### CSV (long format: one row per landmark)
-
-```csv
-timestamp,frame_number,modality,hand_index,handedness,confidence,landmark_index,landmark_name,x,y,z
-1730000004.166667,125,hand,0,Left,0.98,0,WRIST,0.2,0.3,-0.0
-1730000004.166667,125,hand,0,Left,0.98,1,THUMB_CMC,0.22,0.31,-0.001
-...
-1730000004.166667,125,hand,1,Right,0.91,0,WRIST,0.3,0.3,-0.0
-```
-
-Frames with no hands produce no CSV rows; use the JSON export when you need them. The `modality` column exists so body/face rows can be added later without breaking readers.
-
-## Architecture
-
-```
-src/signbridge/
-├── main.py                 Entry point (QApplication, theme, logging)
-├── core/                   config.py (validated settings), constants.py (landmark names, edges, palette)
-├── camera/
-│   ├── camera_manager.py   cv2.VideoCapture wrapper: open/read/release, permission-aware errors
-│   └── camera_worker.py    QThread: capture → detect → draw → Qt signals
-├── vision/
-│   ├── landmarks.py        Immutable Landmark / HandData / FrameData (Qt-free contract between layers)
-│   ├── hand_tracker.py     MediaPipe Hand Landmarker (Tasks API, VIDEO mode)
-│   └── drawing.py          OpenCV skeleton overlay
-├── data/
-│   ├── schemas.py          JSON/CSV format, session metadata, serialisation
-│   ├── recorder.py         In-memory landmark recorder (no Qt)
-│   └── exporter.py         Streaming, atomic JSON/CSV writers
-├── ui/                     main_window, camera_widget, status_panel, landmark_panel,
-│                           recording_panel, settings_dialog, styles (navy theme)
-└── utils/logger.py
-```
-
-**Data flow**
-
-```
-Webcam → CameraManager → [worker thread] HandTracker → FrameData ──result_ready (every frame)──▶ Recorder / panels
-                                         └─ draw_hands → QImage ──frame_ready (throttled)────▶ CameraWidget
-```
-
-Key decisions: only small immutable `FrameData` objects cross threads; images are throttled so a slow GUI drops *display* frames but never *recorded* frames; tables are built once and only changed cells are updated; `vision/` and `data/` have no Qt dependency so Stage 3+ training code can reuse them. See [`docs/architecture.md`](docs/architecture.md) for extension points per roadmap stage.
-
-## Privacy
-
-SignBridge never records or stores video. Only landmark coordinates are recorded, and only after you press **Start Recording**; files are written only when you export. Everything in `datasets/` (except `.gitkeep`) is git-ignored so recordings are not committed by accident. Landmark data of a person can still be personal data — follow consent rules when you collect data from others (Stage 2 will add consent and provenance tracking; use anonymous participant IDs only).
+Sign languages have their own grammar and structure. A useful GSL system
+cannot be built by simply mapping individual Greek words to hand
+gestures. Future recognition and translation work must be developed and
+validated with Deaf GSL signers and qualified language experts.
 
 ## Roadmap
 
-| Stage | Goal | Status |
-|---|---|---|
-| 1 | Desktop UI, webcam, 21 landmarks per hand, live coordinates, export | **this release** |
-| 2 | Dataset collection tool: labels, multiple signers, consent & provenance | planned |
-| 3 | First ML models (Random Forest, MLP) on ~10 GSL signs | planned |
-| 4 | Dynamic recognition (LSTM / GRU / Transformer) | planned |
-| 5 | Full-body: hands + pose + face (Holistic or separate Tasks) | planned |
-| 6 | GSL translation to Greek sentences | planned |
-| 7 | Sign-language avatar (validated with GSL experts) | planned |
-| 8 | Full integration: subtitles, speech, meetings | planned |
+The roadmap below describes planned work, not features available in the
+current release.
 
-Realistic note: Stages 6–7 need linguistic input from Deaf GSL signers and interpreters, not just code.
+  -----------------------------------------------------------------------
+  Stage                   Goal                    Status
+  ----------------------- ----------------------- -----------------------
+  1                       Desktop UI, webcam      **Current release**
+                          tracking, 21 hand       
+                          landmarks, live         
+                          coordinates and export  
 
-## Packaging (future)
+  2                       Dataset collection,     Planned
+                          sign labels,            
+                          participant management, 
+                          consent and provenance  
 
-PyInstaller is listed as an optional extra (`pip install -e ".[packaging]"`); a build recipe is not part of v0.1.0.
+  3                       Initial                 Planned
+                          machine-learning models 
+                          for a small set of GSL  
+                          signs                   
 
-## Credits & license
+  4                       Dynamic sign            Planned
+                          recognition using       
+                          temporal models         
 
-Built on [MediaPipe](https://ai.google.dev/edge/mediapipe), [OpenCV](https://opencv.org/), [PySide6 / Qt](https://doc.qt.io/qtforpython-6/) and NumPy. Released under the MIT License (see `LICENSE`).
+  5                       Full-body, pose and     Planned
+                          facial features         
+
+  6                       GSL-aware translation   Planned
+                          into Greek sentences    
+
+  7                       Sign-language avatar    Planned
+
+  8                       Meeting integration,    Planned
+                          subtitles, speech and   
+                          sign output             
+  -----------------------------------------------------------------------
+
+Progress through these stages will depend on high-quality data, careful
+evaluation and collaboration with the Deaf community and GSL experts.
+
+## Contributing
+
+Contributions, issue reports and constructive feedback are welcome.
+
+Before opening a pull request:
+
+1.  Check existing issues and discussions to avoid duplicating work.
+
+2.  Create a focused branch for your change.
+
+3.  Keep the existing separation between UI, camera, vision and data
+    layers.
+
+4.  Add or update tests for changed behaviour.
+
+5.  Run the test suite:
+
+    ``` bash
+    python -m pytest -v
+    ```
+
+6.  Describe the change, how it was tested and any known limitations in
+    your pull request.
+
+Please do not commit webcam recordings, personal landmark datasets or
+other private participant data. Follow the consent and privacy
+requirements that apply to any data you collect.
+
+## License
+
+SignBridge is released under the **MIT License**. See the
+[`LICENSE`](LICENSE) file for details.
+
+## Acknowledgements
+
+SignBridge builds on the work of:
+
+-   [MediaPipe](https://ai.google.dev/edge/mediapipe)
+-   [OpenCV](https://opencv.org/)
+-   [PySide6 / Qt for Python](https://doc.qt.io/qtforpython-6/)
+-   [NumPy](https://numpy.org/)
+
+------------------------------------------------------------------------
+
+**SignBridge is a work in progress.** The goal is not only to detect
+hand movement, but to help build a technically responsible foundation
+for accessible communication in Greek Sign Language.
