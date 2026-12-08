@@ -1,0 +1,99 @@
+"""User-configurable settings, with validation and JSON persistence."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from dataclasses import asdict, dataclass, fields
+from pathlib import Path
+from typing import Any
+
+from signbridge.utils.logger import get_logger
+
+log = get_logger(__name__)
+
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+DEFAULT_MODEL_PATH = PROJECT_ROOT / "assets" / "models" / "hand_landmarker.task"
+DEFAULT_EXPORT_DIR = PROJECT_ROOT / "datasets" / "exports"
+
+
+def user_config_dir() -> Path:
+    """Return the per-user directory where settings are stored."""
+    if sys.platform == "win32":
+        base = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support"
+    else:
+        base = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+    return base / "SignBridge"
+
+
+@dataclass
+class AppConfig:
+    """Runtime settings. Changes apply the next time the camera starts."""
+
+    camera_index: int = 0
+    max_hands: int = 2
+    min_detection_confidence: float = 0.5
+    min_presence_confidence: float = 0.5
+    min_tracking_confidence: float = 0.5
+    frame_width: int = 1280
+    frame_height: int = 720
+    mirror_display: bool = True
+    # Safety cap so a forgotten recording cannot exhaust memory (~10 min @ 30 FPS).
+    max_recording_frames: int = 18_000
+    record_empty_frames: bool = True
+
+    @property
+    def model_path(self) -> Path:
+        """Location of the hand landmarker model (override: SIGNBRIDGE_MODEL_PATH)."""
+        override = os.environ.get("SIGNBRIDGE_MODEL_PATH")
+        return Path(override) if override else DEFAULT_MODEL_PATH
+
+    def validate(self) -> None:
+        """Raise ``ValueError`` if any setting is out of range."""
+        if self.camera_index < 0:
+            raise ValueError("camera_index must be >= 0")
+        if not 1 <= self.max_hands <= 2:
+            raise ValueError("max_hands must be 1 or 2")
+        for name in ("min_detection_confidence", "min_presence_confidence",
+                     "min_tracking_confidence"):
+            if not 0.0 <= getattr(self, name) <= 1.0:
+                raise ValueError(f"{name} must be between 0.0 and 1.0")
+        if self.frame_width < 160 or self.frame_height < 120:
+            raise ValueError("camera resolution is too small")
+        if self.max_recording_frames < 1:
+            raise ValueError("max_recording_frames must be >= 1")
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "AppConfig":
+        """Build a config, ignoring unknown keys so old files keep working."""
+        known = {f.name for f in fields(cls)}
+        cfg = cls(**{k: v for k, v in data.items() if k in known})
+        cfg.validate()
+        return cfg
+
+    @staticmethod
+    def default_path() -> Path:
+        return user_config_dir() / "settings.json"
+
+    def save(self, path: Path | None = None) -> None:
+        path = path or self.default_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(self.to_dict(), indent=2), encoding="utf-8")
+
+    @classmethod
+    def load(cls, path: Path | None = None) -> "AppConfig":
+        """Load settings, falling back to defaults if missing or invalid."""
+        path = path or cls.default_path()
+        if not path.is_file():
+            return cls()
+        try:
+            return cls.from_dict(json.loads(path.read_text(encoding="utf-8")))
+        except (OSError, ValueError, TypeError) as exc:
+            log.warning("Ignoring unreadable settings file %s: %s", path, exc)
+            return cls()

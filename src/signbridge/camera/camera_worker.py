@@ -1,0 +1,135 @@
+"""Background thread: capture -> detect -> draw -> signal the GUI.
+
+All heavy work (camera I/O, MediaPipe, drawing) happens here so the GUI thread
+only receives finished results through Qt signals.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+
+import cv2
+from PySide6.QtCore import QThread, Signal
+from PySide6.QtGui import QImage
+
+from signbridge.camera.camera_manager import CameraError, CameraManager
+from signbridge.core.config import AppConfig
+from signbridge.utils.logger import get_logger
+from signbridge.vision.drawing import draw_hands
+from signbridge.vision.hand_tracker import (
+    HandTracker,
+    ModelNotFoundError,
+    model_missing_message,
+)
+from signbridge.vision.landmarks import FrameData
+
+log = get_logger(__name__)
+
+MAX_CONSECUTIVE_READ_FAILURES = 30  # ~1 s of failed reads => camera lost
+STATS_INTERVAL_S = 0.5
+
+
+class CameraWorker(QThread):
+    """Runs the capture/detection loop until interrupted.
+
+    Signals (all delivered to the GUI thread):
+        frame_ready(QImage): annotated frame, *throttled*: a new image is sent
+            only after the GUI calls :meth:`frame_consumed`, so a slow GUI
+            drops display frames instead of building up a queue.
+        result_ready(FrameData): landmarks for *every* processed frame (small,
+            so recording never misses frames).
+        stats_ready(float, int, int): FPS, frame width, frame height.
+        camera_started(int, int): actual resolution once the camera is live.
+        camera_error(str): human-readable fatal error; the thread then exits.
+    """
+
+    frame_ready = Signal(QImage)
+    result_ready = Signal(object)
+    stats_ready = Signal(float, int, int)
+    camera_started = Signal(int, int)
+    camera_error = Signal(str)
+
+    def __init__(self, config: AppConfig, parent=None) -> None:
+        super().__init__(parent)
+        self._config = config
+        self._ui_ready = threading.Event()
+        self._ui_ready.set()
+
+    def frame_consumed(self) -> None:
+        """Called by the GUI after it has displayed the last image."""
+        self._ui_ready.set()
+
+    def stop(self, timeout_ms: int = 5000) -> None:
+        """Ask the loop to end and wait for the thread to finish."""
+        self.requestInterruption()
+        if not self.wait(timeout_ms):
+            log.error("Camera thread did not stop within %d ms", timeout_ms)
+
+    def run(self) -> None:  # noqa: D401 - QThread entry point
+        cfg = self._config
+        camera: CameraManager | None = None
+        tracker: HandTracker | None = None
+        try:
+            if not cfg.model_path.is_file():
+                raise ModelNotFoundError(model_missing_message(cfg.model_path))
+            camera = CameraManager(cfg.camera_index, cfg.frame_width, cfg.frame_height)
+            camera.open()
+            tracker = HandTracker(cfg)
+            width, height = camera.resolution
+            self.camera_started.emit(width, height)
+            self._loop(camera, tracker)
+        except (CameraError, ModelNotFoundError) as exc:
+            log.error("%s", exc)
+            self.camera_error.emit(str(exc))
+        except Exception as exc:  # last-resort guard: never crash the GUI
+            log.exception("Unexpected error in camera worker")
+            self.camera_error.emit(f"Unexpected error: {exc}")
+        finally:
+            if tracker is not None:
+                tracker.close()
+            if camera is not None:
+                camera.release()
+
+    def _loop(self, camera: CameraManager, tracker: HandTracker) -> None:
+        cfg = self._config
+        start = time.monotonic()
+        frame_number = 0
+        failures = 0
+        window_start = start
+        window_frames = 0
+
+        while not self.isInterruptionRequested():
+            frame = camera.read()
+            if frame is None:
+                failures += 1
+                if failures >= MAX_CONSECUTIVE_READ_FAILURES:
+                    raise CameraError("The camera stopped responding (disconnected?).")
+                time.sleep(0.03)
+                continue
+            failures = 0
+
+            timestamp_ms = int((time.monotonic() - start) * 1000)
+            hands = tracker.detect(frame, timestamp_ms)  # raw, unmirrored frame
+            frame_number += 1
+            self.result_ready.emit(FrameData(time.time(), frame_number, hands))
+
+            if self._ui_ready.is_set():
+                self._ui_ready.clear()
+                display = cv2.flip(frame, 1) if cfg.mirror_display else frame
+                draw_hands(display, hands, mirror=cfg.mirror_display)
+                self.frame_ready.emit(self._to_qimage(display))
+
+            window_frames += 1
+            now = time.monotonic()
+            if now - window_start >= STATS_INTERVAL_S:
+                fps = window_frames / (now - window_start)
+                self.stats_ready.emit(fps, frame.shape[1], frame.shape[0])
+                window_start, window_frames = now, 0
+
+    @staticmethod
+    def _to_qimage(bgr) -> QImage:
+        rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+        h, w, _ = rgb.shape
+        # .copy() detaches the QImage from the numpy buffer owned by this thread.
+        return QImage(rgb.data, w, h, 3 * w, QImage.Format.Format_RGB888).copy()

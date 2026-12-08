@@ -1,0 +1,20 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.idea/
+.vscode/
+.DS_Store
+
+# Downloaded model assets (fetched by scripts/setup_model.py)
+assets/models/*.task
+
+# Recorded data is personal data: never commit it by accident.
+datasets/raw/*
+datasets/processed/*
+datasets/exports/*
+!datasets/*/.gitkeep
