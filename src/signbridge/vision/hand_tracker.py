@@ -9,7 +9,7 @@ import mediapipe as mp
 import numpy as np
 from mediapipe.tasks.python import BaseOptions, vision
 
-from signbridge.core.config import AppConfig
+from signbridge.core.config import IS_PACKAGED, AppConfig
 from signbridge.utils.logger import get_logger
 from signbridge.vision.landmarks import HandData, Landmark
 
@@ -21,6 +21,8 @@ class ModelNotFoundError(FileNotFoundError):
 
 
 def model_missing_message(path: Path) -> str:
+    if IS_PACKAGED:
+        return f"The hand landmarker model was not found at:\n{path}\n\nCheck SIGNBRIDGE_MODEL_PATH."
     return (
         f"The hand landmarker model was not found at:\n{path}\n\n"
         "Download it once with:\n    python scripts/setup_model.py"

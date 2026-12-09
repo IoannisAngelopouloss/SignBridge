@@ -9,6 +9,7 @@ venv/
 .idea/
 .vscode/
 .DS_Store
+docs/
 
 # Downloaded model assets (fetched by scripts/setup_model.py)
 assets/models/*.task

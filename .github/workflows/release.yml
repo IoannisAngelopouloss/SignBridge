@@ -1,0 +1,124 @@
+name: SignBridge prerelease
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-x64
+            runner: windows-2022
+            archive: SignBridge-windows-x64.zip
+          - platform: linux-x64
+            runner: ubuntu-22.04
+            archive: SignBridge-linux-x64.tar.gz
+          - platform: macos-arm64
+            runner: macos-15
+            archive: SignBridge-macos-arm64.zip
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - if: runner.os == 'Linux'
+        name: Install Linux GUI dependencies
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0
+      - name: Install build dependencies
+        run: uv sync --locked --python 3.12 --extra packaging --extra dev
+      - name: Test source and build bundle
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          uv run --no-sync python scripts/setup_model.py
+          uv run --no-sync python -m pytest -v
+          uv sync --locked --python 3.12 --extra packaging
+          uv run --no-sync pyinstaller --clean --noconfirm packaging/SignBridge.spec
+      - name: Smoke-test bundle from outside the checkout
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $env:SIGNBRIDGE_MODEL_PATH = Join-Path $PWD 'assets/models/hand_landmarker.task'
+          $entry = switch ($env:RUNNER_OS) {
+            'Windows' { 'dist/SignBridge/SignBridge.exe' }
+            'Linux' { 'dist/SignBridge/SignBridge' }
+            'macOS' { 'dist/SignBridge.app/Contents/MacOS/SignBridge' }
+          }
+          $exe = Join-Path $PWD $entry
+          Set-Location $env:RUNNER_TEMP
+          & $exe --smoke-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Archive Windows bundle
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -Path dist/SignBridge -DestinationPath SignBridge-windows-x64.zip
+      - name: Archive Linux bundle
+        if: runner.os == 'Linux'
+        run: tar -czf SignBridge-linux-x64.tar.gz -C dist SignBridge
+      - name: Archive macOS app
+        if: runner.os == 'macOS'
+        run: ditto -c -k --keepParent dist/SignBridge.app SignBridge-macos-arm64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}
+          path: ${{ matrix.archive }}
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Publish prerelease
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          assets=(
+            release-assets/SignBridge-windows-x64.zip
+            release-assets/SignBridge-linux-x64.tar.gz
+            release-assets/SignBridge-macos-arm64.zip
+          )
+          for asset in "${assets[@]}"; do
+            test -s "$asset" || { echo "Missing archive: $asset" >&2; exit 1; }
+          done
+          tag="main-${GITHUB_RUN_ID}-${GITHUB_SHA:0:7}"
+          refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag" --jq '.[].ref')
+          if grep -Fxq "refs/tags/$tag" <<< "$refs"; then
+            commit=$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)
+            [[ "$commit" == "$GITHUB_SHA" ]] || { echo "Tag $tag points to $commit" >&2; exit 1; }
+          fi
+          if release=$(gh release view "$tag" --json isDraft,targetCommitish --jq '[.isDraft,.targetCommitish] | @tsv' 2>/dev/null); then
+            IFS=$'\t' read -r draft target <<< "$release"
+            if [[ "$draft" != true ]]; then
+              echo "Prerelease $tag is already published; leaving it unchanged."
+              exit 0
+            fi
+            [[ "$target" == "$GITHUB_SHA" ]] || { echo "Draft $tag has an unexpected target: $target" >&2; exit 1; }
+          else
+            gh release create "$tag" --target "$GITHUB_SHA" --title "SignBridge $tag" \
+              --notes "Automated SignBridge build for commit $GITHUB_SHA. See the README for platform requirements." \
+              --draft --prerelease
+          fi
+          gh release upload "$tag" "${assets[@]}" --clobber
+          gh release edit "$tag" --draft=false --prerelease --latest=false

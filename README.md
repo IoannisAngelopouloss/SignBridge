@@ -195,6 +195,22 @@ Alternatively:
 python -m signbridge
 ```
 
+## Prebuilt downloads
+
+Each successful push to `main` creates a separate prerelease under GitHub
+**Releases**. Download and extract the archive that matches your system:
+
+- **Windows x64:** open `SignBridge.exe` and keep its supporting files in place.
+- **Linux x64:** run `./SignBridge` from the extracted directory. The build
+  targets Ubuntu 22.04; other distributions may need additional system libraries.
+- **macOS Apple Silicon:** open `SignBridge.app` and allow camera access when
+  prompted. The app is not notarized, so Gatekeeper may block it.
+
+No Python or uv installation is required. The first time you select **Start
+Camera**, SignBridge downloads the MediaPipe hand model to your user data
+folder. After that it can run offline. Recordings are exported outside the
+application bundle.
+
 ## Running tests
 
 Run the automated test suite from the repository root:

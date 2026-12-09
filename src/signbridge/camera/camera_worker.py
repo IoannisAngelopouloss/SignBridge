@@ -15,6 +15,7 @@ from PySide6.QtGui import QImage
 
 from signbridge.camera.camera_manager import CameraError, CameraManager
 from signbridge.core.config import AppConfig
+from signbridge.core.model_assets import download_model, is_current_model
 from signbridge.utils.logger import get_logger
 from signbridge.vision.drawing import draw_hands
 from signbridge.vision.hand_tracker import (
@@ -71,8 +72,22 @@ class CameraWorker(QThread):
         camera: CameraManager | None = None
         tracker: HandTracker | None = None
         try:
-            if not cfg.model_path.is_file():
-                raise ModelNotFoundError(model_missing_message(cfg.model_path))
+            model_path = cfg.model_path
+            if cfg.can_download_model:
+                try:
+                    if not is_current_model(model_path):
+                        download_model(model_path, cancelled=self.isInterruptionRequested)
+                except (OSError, RuntimeError) as exc:
+                    if self.isInterruptionRequested():
+                        return
+                    raise ModelNotFoundError(
+                        f"Could not download the hand model: {exc}\n\n"
+                        "Check your internet connection and select Start Camera to retry."
+                    ) from exc
+            elif not model_path.is_file():
+                raise ModelNotFoundError(model_missing_message(model_path))
+            if self.isInterruptionRequested():
+                return
             camera = CameraManager(cfg.camera_index, cfg.frame_width, cfg.frame_height)
             camera.open()
             tracker = HandTracker(cfg)

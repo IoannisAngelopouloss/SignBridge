@@ -157,7 +157,8 @@ class MainWindow(QMainWindow):
     def start_camera(self) -> None:
         if self._worker is not None and self._worker.isRunning():
             return
-        if not self.config.model_path.is_file():
+        needs_model = not self.config.model_path.is_file()
+        if needs_model and not self.config.can_download_model:
             QMessageBox.warning(self, "Model missing", model_missing_message(self.config.model_path))
             return
         worker = CameraWorker(self.config, self)
@@ -168,7 +169,7 @@ class MainWindow(QMainWindow):
         worker.camera_error.connect(self._on_camera_error)
         worker.finished.connect(self._on_worker_finished)
         self._worker = worker
-        _set_pill(self.camera_pill, "Camera: starting…", "warn")
+        _set_pill(self.camera_pill, "Downloading hand model…" if needs_model else "Camera: starting…", "warn")
         self.camera_widget.set_camera_active(True)
         worker.start()
         self._refresh_buttons()
@@ -177,12 +178,13 @@ class MainWindow(QMainWindow):
         """Stop the camera (and any recording, keeping recorded data)."""
         if self.recorder.is_recording:
             self.stop_recording()
-        worker, self._worker = self._worker, None
-        if worker is not None:
-            worker.stop()
-            worker.deleteLater()
-        self._reset_live_views()
-        self._refresh_buttons()
+        if self._worker is not None and self._worker.isRunning():
+            self._worker.requestInterruption()
+            self.stop_btn.setEnabled(False)
+            _set_pill(self.camera_pill, "Camera: stopping…", "warn")
+        else:
+            self._reset_live_views()
+            self._refresh_buttons()
 
     def _reset_live_views(self) -> None:
         self.camera_widget.set_camera_active(False)
@@ -198,6 +200,8 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Camera started.")
 
     def _on_camera_error(self, message: str) -> None:
+        if self._worker is not None and self._worker.isInterruptionRequested():
+            return
         log.error("Camera error: %s", message)
         if self.recorder.is_recording:
             self.stop_recording()
@@ -211,10 +215,14 @@ class MainWindow(QMainWindow):
             return  # an old worker that stop_camera() already handled
         error_state = self.camera_pill.property("state") == "error"
         self._worker = None
+        if sender is not None:
+            sender.deleteLater()
         self._reset_live_views()
         if error_state:
             _set_pill(self.camera_pill, "Camera: error", "error")
         self._refresh_buttons()
+        if getattr(self, "_close_after_stop", False):
+            self.close()
 
     def _on_frame(self, image: QImage) -> None:
         self.camera_widget.set_frame(image)
@@ -322,12 +330,18 @@ class MainWindow(QMainWindow):
 
     # --------------------------------------------------------------- close
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt API
-        if self._unsaved or (self.recorder.is_recording and self.recorder.frame_count):
+        if not getattr(self, "_close_after_stop", False) and (
+            self._unsaved or (self.recorder.is_recording and self.recorder.frame_count)
+        ):
             answer = QMessageBox.question(
                 self, "Unexported recording",
                 "You have recorded data that has not been exported. Quit anyway?")
             if answer != QMessageBox.StandardButton.Yes:
                 event.ignore()
                 return
-        self.stop_camera()  # always releases the webcam
+        if self._worker is not None and self._worker.isRunning():
+            self._close_after_stop = True
+            self.stop_camera()
+            event.ignore()
+            return
         event.accept()

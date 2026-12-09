@@ -15,7 +15,7 @@ log = get_logger(__name__)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_MODEL_PATH = PROJECT_ROOT / "assets" / "models" / "hand_landmarker.task"
-DEFAULT_EXPORT_DIR = PROJECT_ROOT / "datasets" / "exports"
+IS_PACKAGED = getattr(sys, "frozen", False)
 
 
 def user_config_dir() -> Path:
@@ -27,6 +27,17 @@ def user_config_dir() -> Path:
     else:
         base = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
     return base / "SignBridge"
+
+
+def user_data_dir() -> Path:
+    if sys.platform in {"win32", "darwin"}:
+        return user_config_dir()
+    return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "SignBridge"
+
+
+DEFAULT_EXPORT_DIR = (
+    user_data_dir() / "exports" if IS_PACKAGED else PROJECT_ROOT / "datasets" / "exports"
+)
 
 
 @dataclass
@@ -49,7 +60,19 @@ class AppConfig:
     def model_path(self) -> Path:
         """Location of the hand landmarker model (override: SIGNBRIDGE_MODEL_PATH)."""
         override = os.environ.get("SIGNBRIDGE_MODEL_PATH")
-        return Path(override) if override else DEFAULT_MODEL_PATH
+        if override:
+            return Path(override)
+        if IS_PACKAGED:
+            bundled_model = Path(sys._MEIPASS) / "assets" / "models" / DEFAULT_MODEL_PATH.name
+            if bundled_model.is_file():
+                return bundled_model
+            return user_data_dir() / "models" / DEFAULT_MODEL_PATH.name
+        return DEFAULT_MODEL_PATH
+
+    @property
+    def can_download_model(self) -> bool:
+        return (IS_PACKAGED and not os.environ.get("SIGNBRIDGE_MODEL_PATH")
+                and self.model_path == user_data_dir() / "models" / DEFAULT_MODEL_PATH.name)
 
     def validate(self) -> None:
         """Raise ``ValueError`` if any setting is out of range."""

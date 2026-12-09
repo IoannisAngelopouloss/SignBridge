@@ -25,11 +25,29 @@ def main(argv: list[str] | None = None) -> int:
     """Launch the desktop application and return the exit code."""
     configure_logging()
     log = get_logger(__name__)
-    app = QApplication(argv if argv is not None else sys.argv)
+    arguments = list(sys.argv if argv is None else argv)
+    smoke_test = "--smoke-test" in arguments
+    if smoke_test:
+        arguments.remove("--smoke-test")
+    app = QApplication(arguments)
     app.setApplicationName(APP_NAME)
     app.setStyleSheet(STYLESHEET)
-    window = MainWindow(AppConfig.load())
+    config = AppConfig() if smoke_test else AppConfig.load()
+    window = MainWindow(config)
     window.show()
+    if smoke_test:
+        import numpy as np
+
+        from signbridge.vision.hand_tracker import HandTracker
+
+        app.processEvents()
+        tracker = HandTracker(config)
+        try:
+            tracker.detect(np.zeros((64, 64, 3), dtype=np.uint8), 0)
+        finally:
+            tracker.close()
+            window.close()
+        return 0
     log.info("SignBridge started")
     return app.exec()
 
