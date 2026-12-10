@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 
 from signbridge.camera.camera_worker import CameraWorker
 from signbridge.core.config import DEFAULT_EXPORT_DIR, AppConfig
-from signbridge.core.constants import APP_NAME, APP_VERSION, COLOR_CYAN
+from signbridge.core.constants import APP_NAME, APP_VERSION
 from signbridge.data.exporter import export_csv, export_json
 from signbridge.data.recorder import Recorder
 from signbridge.data.schemas import SessionMetadata
@@ -32,13 +32,13 @@ log = get_logger(__name__)
 
 def _pill(text: str) -> QLabel:
     label = QLabel(text)
-    label.setObjectName("pill")
+    label.setObjectName("statusText")
     label.setProperty("state", "idle")
     return label
 
 
 def _set_pill(label: QLabel, text: str, state: str) -> None:
-    """Update a status pill (re-polishes only when the state changes)."""
+    """Update status text, re-polishing only when its state changes."""
     label.setText(text)
     if label.property("state") != state:
         label.setProperty("state", state)
@@ -73,21 +73,32 @@ class MainWindow(QMainWindow):
         outer.addWidget(self._build_topbar())
 
         self.camera_widget = CameraWidget()
-        self.start_btn = QPushButton("▶ Start Camera")
+        self.start_btn = QPushButton("Start camera")
         self.start_btn.setObjectName("primary")
-        self.stop_btn = QPushButton("■ Stop Camera")
-        self.settings_btn = QPushButton("⚙ Settings")
+        self.stop_btn = QPushButton("Stop camera")
+        self.settings_btn = QPushButton("Settings")
         self.start_btn.clicked.connect(self.start_camera)
         self.stop_btn.clicked.connect(self.stop_camera)
         self.settings_btn.clicked.connect(self.open_settings)
         buttons = QHBoxLayout()
+        buttons.setSpacing(8)
         buttons.addWidget(self.start_btn)
         buttons.addWidget(self.stop_btn)
         buttons.addStretch(1)
         buttons.addWidget(self.settings_btn)
         left = QWidget()
         left_layout = QVBoxLayout(left)
-        left_layout.setContentsMargins(16, 16, 8, 12)
+        left_layout.setContentsMargins(24, 20, 0, 20)
+        left_layout.setSpacing(12)
+        heading = QVBoxLayout()
+        heading.setSpacing(4)
+        title = QLabel("Hand tracking")
+        title.setObjectName("workspaceTitle")
+        subtitle = QLabel("Capture and inspect 21 landmarks per hand")
+        subtitle.setProperty("role", "secondary")
+        heading.addWidget(title)
+        heading.addWidget(subtitle)
+        left_layout.addLayout(heading)
         left_layout.addWidget(self.camera_widget, 1)
         left_layout.addLayout(buttons)
 
@@ -95,28 +106,35 @@ class MainWindow(QMainWindow):
         self.recording_panel = RecordingPanel()
         self.landmark_panel = LandmarkPanel()
         side = QWidget()
+        side.setObjectName("inspector")
         side_layout = QVBoxLayout(side)
-        side_layout.setContentsMargins(8, 8, 16, 12)
+        side_layout.setContentsMargins(0, 20, 24, 20)
+        side_layout.setSpacing(12)
         side_layout.addWidget(self.status_panel)
         side_layout.addWidget(self.recording_panel)
         side_layout.addWidget(self.landmark_panel, 1)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setWidget(side)
-        scroll.setMinimumWidth(380)
+        scroll.setMinimumWidth(408)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.addWidget(left)
         splitter.addWidget(scroll)
-        splitter.setStretchFactor(0, 3)
-        splitter.setStretchFactor(1, 2)
+        splitter.setHandleWidth(16)
+        splitter.setSizes([920, 424])
         splitter.setChildrenCollapsible(False)
         outer.addWidget(splitter, 1)
 
         self.setCentralWidget(root)
         self.setStatusBar(QStatusBar())
-        self.statusBar().showMessage("Ready. Landmarks only are recorded — never video.")
+        self.statusBar().setContentsMargins(20, 0, 20, 0)
+        self.statusBar().setFixedHeight(32)
+        privacy = QLabel("Landmarks only · No video stored")
+        privacy.setProperty("role", "muted")
+        self.statusBar().addPermanentWidget(privacy)
+        self.statusBar().showMessage("Ready")
 
         rp = self.recording_panel
         rp.start_requested.connect(self.start_recording)
@@ -127,12 +145,12 @@ class MainWindow(QMainWindow):
     def _build_topbar(self) -> QFrame:
         bar = QFrame()
         bar.setObjectName("topbar")
-        bar.setFixedHeight(54)
+        bar.setFixedHeight(60)
         layout = QHBoxLayout(bar)
-        layout.setContentsMargins(18, 0, 18, 0)
-        logo = QLabel(f'Sign<span style="color:{COLOR_CYAN}">Bridge</span>')
+        layout.setContentsMargins(24, 0, 24, 0)
+        layout.setSpacing(12)
+        logo = QLabel(APP_NAME)
         logo.setObjectName("logo")
-        logo.setTextFormat(Qt.TextFormat.RichText)
         version = QLabel(f"v{APP_VERSION}")
         version.setObjectName("version")
         self.camera_pill = _pill("Camera: off")
@@ -197,7 +215,7 @@ class MainWindow(QMainWindow):
     def _on_camera_started(self, width: int, height: int) -> None:
         _set_pill(self.camera_pill, f"Camera: on · {width}×{height}", "ok")
         _set_pill(self.detection_pill, "Detection: no hands", "active")
-        self.statusBar().showMessage("Camera started.")
+        self.statusBar().showMessage("Camera started")
 
     def _on_camera_error(self, message: str) -> None:
         if self._worker is not None and self._worker.isInterruptionRequested():
@@ -239,13 +257,11 @@ class MainWindow(QMainWindow):
         self.landmark_panel.update_frame(frame)
         seen = bool(frame.hands)
         self.camera_widget.set_hands_detected(seen)
-        if seen != self._hands_seen:
-            self._hands_seen = seen
-            _set_pill(self.detection_pill,
-                      f"Detection: {len(frame.hands)} hand(s)" if seen else "Detection: no hands",
-                      "ok" if seen else "active")
-        elif seen:
-            _set_pill(self.detection_pill, f"Detection: {len(frame.hands)} hand(s)", "ok")
+        if seen or self._hands_seen:
+            count = len(frame.hands)
+            summary = "1 hand" if count == 1 else f"{count} hands" if count else "no hands"
+            _set_pill(self.detection_pill, f"Detection: {summary}", "ok" if seen else "active")
+        self._hands_seen = seen
 
     # ----------------------------------------------------------- recording
     def _session_metadata(self) -> SessionMetadata:

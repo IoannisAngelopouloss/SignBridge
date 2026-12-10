@@ -50,6 +50,8 @@ class SettingsDialog(QDialog):
         self.empty.setChecked(config.record_empty_frames)
 
         form = QFormLayout()
+        form.setHorizontalSpacing(24)
+        form.setVerticalSpacing(8)
         form.addRow("Camera index", self.camera)
         form.addRow("Maximum hands", self.hands)
         form.addRow("Detection confidence", self.detect)
@@ -61,13 +63,23 @@ class SettingsDialog(QDialog):
 
         note = QLabel("Camera and detection changes apply the next time the camera starts.")
         note.setProperty("role", "muted")
+        note.setWordWrap(True)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        save = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        save.setText("Save settings")
+        save.setObjectName("primary")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 20, 24, 20)
+        layout.setSpacing(16)
+        title = QLabel("Camera and tracking")
+        title.setObjectName("panelTitle")
+        layout.addWidget(title)
         layout.addLayout(form)
         layout.addWidget(note)
         layout.addWidget(buttons)
+        self.setMinimumWidth(420)
 
     def result_config(self) -> AppConfig:
         width, height = self._sizes[self.resolution.currentIndex()]
