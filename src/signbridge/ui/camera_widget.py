@@ -29,7 +29,7 @@ class CameraWidget(QWidget):
         self._camera_on = False
         self._hands_detected = False
         self.setAccessibleName("Camera preview")
-        self.setMinimumSize(448, 300)
+        self.setMinimumSize(416, 300)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
     def set_camera_active(self, active: bool) -> None:
