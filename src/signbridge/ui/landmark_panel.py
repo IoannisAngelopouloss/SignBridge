@@ -32,19 +32,17 @@ class LandmarkTable(QTableWidget):
         self.setTabKeyNavigation(False)
         self.setAlternatingRowColors(True)
         header = self.horizontalHeader()
-        header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
         header.setMinimumSectionSize(24)
-        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
         header.resizeSection(0, 28)
-        header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        # Let labels take the space left after reserving room for the numbers.
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         figures = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
         figures.setPixelSize(12)
         # Reserve room for a signed value and the delegate's cell padding.
         coordinate_width = QFontMetrics(figures).horizontalAdvance("-0.0000") + 16
         for col in range(2, len(HEADERS)):
-            header.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
             header.resizeSection(col, coordinate_width)
-        header.setStretchLastSection(True)
         for row in range(NUM_LANDMARKS):
             for col in range(len(HEADERS)):
                 item = QTableWidgetItem("")
@@ -57,6 +55,7 @@ class LandmarkTable(QTableWidget):
                 self.setItem(row, col, item)
             self.item(row, 0).setText(str(row))
             self.item(row, 1).setText(LANDMARK_NAMES[row])
+            self.item(row, 1).setToolTip(LANDMARK_NAMES[row])
         for col in range(2, len(HEADERS)):
             self.horizontalHeaderItem(col).setTextAlignment(
                 Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)

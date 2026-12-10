@@ -10,11 +10,14 @@ from signbridge.ui.main_window import MainWindow
 from signbridge.ui.styles import STYLESHEET
 
 
-@pytest.mark.parametrize("scrollbar_width", [8, 24])
-def test_workspace_fits_at_minimum_size(qapp, frame_factory, scrollbar_width):
+@pytest.mark.parametrize(("scrollbar_width", "table_font_size"), [(8, 13), (24, 13), (24, 24)])
+def test_workspace_fits_at_minimum_size(qapp, frame_factory, scrollbar_width, table_font_size):
     window = MainWindow(AppConfig())
     # Native font and scrollbar metrics can leave less room than on Linux CI.
-    window.setStyleSheet(STYLESHEET + f"QScrollBar:vertical {{ width: {scrollbar_width}px; }}")
+    window.setStyleSheet(
+        STYLESHEET + f"QScrollBar:vertical {{ width: {scrollbar_width}px; }}"
+        f"QTableWidget {{ font-size: {table_font_size}px; }}"
+    )
     window.resize(900, 600)
     window.show()
     qapp.processEvents()
