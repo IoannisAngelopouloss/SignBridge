@@ -1,3 +1,4 @@
+import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QImage
 from PySide6.QtTest import QTest
@@ -9,13 +10,16 @@ from signbridge.ui.main_window import MainWindow
 from signbridge.ui.styles import STYLESHEET
 
 
-def test_workspace_fits_at_minimum_size(qapp, frame_factory):
+@pytest.mark.parametrize("scrollbar_width", [8, 24])
+def test_workspace_fits_at_minimum_size(qapp, frame_factory, scrollbar_width):
     window = MainWindow(AppConfig())
-    window.setStyleSheet(STYLESHEET)
+    # Native font and scrollbar metrics can leave less room than on Linux CI.
+    window.setStyleSheet(STYLESHEET + f"QScrollBar:vertical {{ width: {scrollbar_width}px; }}")
     window.resize(900, 600)
     window.show()
     qapp.processEvents()
     try:
+        assert (window.width(), window.height()) == (900, 600)
         assert window.start_btn.text() == "Start camera"
         assert window.start_btn.isEnabled()
         assert not window.recording_panel.start_btn.isEnabled()
