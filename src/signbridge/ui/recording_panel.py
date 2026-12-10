@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QGridLayout, QGroupBox, QLabel, QPushButton, QWidget
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import QFrame, QGridLayout, QLabel, QPushButton, QWidget
 
 
-class RecordingPanel(QGroupBox):
+class RecordingPanel(QFrame):
     """Emits request signals; the main window owns the recorder."""
 
     start_requested = Signal()
@@ -15,27 +15,33 @@ class RecordingPanel(QGroupBox):
     export_csv_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__("Data recording", parent)
-        self.start_btn = QPushButton("● Start Recording")
-        self.start_btn.setObjectName("primary")
-        self.stop_btn = QPushButton("■ Stop Recording")
-        self.stop_btn.setObjectName("danger")
+        super().__init__(parent)
+        self.setObjectName("panel")
+        self.start_btn = QPushButton("Start recording")
+        self.stop_btn = QPushButton("Stop recording")
         self.json_btn = QPushButton("Export JSON")
         self.csv_btn = QPushButton("Export CSV")
         self.status = QLabel("Idle")
-        self.status.setProperty("role", "value")
         self.frames = QLabel("0")
-        self.frames.setProperty("role", "value")
+        self.frames.setProperty("role", "figure")
 
         grid = QGridLayout(self)
-        grid.addWidget(self.start_btn, 0, 0)
-        grid.addWidget(self.stop_btn, 0, 1)
-        grid.addWidget(self.json_btn, 1, 0)
-        grid.addWidget(self.csv_btn, 1, 1)
-        for row, (name, widget) in enumerate((("Status", self.status), ("Captured frames", self.frames)), 2):
+        grid.setContentsMargins(16, 12, 16, 12)
+        grid.setSpacing(8)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        title = QLabel("Recording")
+        title.setObjectName("panelTitle")
+        grid.addWidget(title, 0, 0, 1, 2)
+        grid.addWidget(self.start_btn, 1, 0)
+        grid.addWidget(self.stop_btn, 1, 1)
+        grid.addWidget(self.json_btn, 2, 0)
+        grid.addWidget(self.csv_btn, 2, 1)
+        for row, (name, widget) in enumerate((("Status", self.status), ("Captured frames", self.frames)), 3):
             muted = QLabel(name)
-            muted.setProperty("role", "muted")
+            muted.setProperty("role", "secondary")
             grid.addWidget(muted, row, 0)
+            widget.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             grid.addWidget(widget, row, 1)
 
         self.start_btn.clicked.connect(self.start_requested)

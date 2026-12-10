@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import (
-    QAbstractItemView, QGroupBox, QHeaderView, QTableWidget, QTableWidgetItem,
+    QAbstractItemView, QFrame, QHeaderView, QLabel, QTableWidget, QTableWidgetItem,
     QTabWidget, QVBoxLayout, QWidget,
 )
 
@@ -13,7 +14,7 @@ from signbridge.core.constants import (
 )
 from signbridge.vision.landmarks import FrameData, HandData
 
-HEADERS = ("#", "Landmark", "X", "Y", "Z")
+HEADERS = ("#", "Landmark", "x", "y", "z")
 
 
 class LandmarkTable(QTableWidget):
@@ -23,22 +24,35 @@ class LandmarkTable(QTableWidget):
         super().__init__(NUM_LANDMARKS, len(HEADERS), parent)
         self.setHorizontalHeaderLabels(HEADERS)
         self.verticalHeader().setVisible(False)
+        self.verticalHeader().setDefaultSectionSize(28)
+        self.setShowGrid(False)
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.setAlternatingRowColors(True)
-        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         header = self.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        header.setMinimumSectionSize(24)
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+        header.resizeSection(0, 28)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        figures = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
+        figures.setPixelSize(12)
         for row in range(NUM_LANDMARKS):
             for col in range(len(HEADERS)):
                 item = QTableWidgetItem("")
+                if col != 1:
+                    item.setFont(figures)
+                if col == 0:
+                    item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 if col >= 2:
                     item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
                 self.setItem(row, col, item)
             self.item(row, 0).setText(str(row))
             self.item(row, 1).setText(LANDMARK_NAMES[row])
+        for col in range(2, len(HEADERS)):
+            self.horizontalHeaderItem(col).setTextAlignment(
+                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self._blank = False
         self.show_hand(None)
 
@@ -57,19 +71,28 @@ class LandmarkTable(QTableWidget):
             self.item(row, 4).setText(f"{lm.z:+.4f}")
 
 
-class LandmarkPanel(QGroupBox):
+class LandmarkPanel(QFrame):
     """Tabs for the Left and Right hand tables."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__("Landmark coordinates (normalised)", parent)
+        super().__init__(parent)
+        self.setObjectName("panel")
         self._left = LandmarkTable()
         self._right = LandmarkTable()
         self._tabs = QTabWidget()
-        self._tabs.addTab(self._left, HANDEDNESS_LEFT)
-        self._tabs.addTab(self._right, HANDEDNESS_RIGHT)
+        self._tabs.addTab(self._left, "Left hand")
+        self._tabs.addTab(self._right, "Right hand")
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(8)
+        title = QLabel("Landmark coordinates")
+        title.setObjectName("panelTitle")
+        subtitle = QLabel("Normalised coordinates")
+        subtitle.setProperty("role", "muted")
+        layout.addWidget(title)
+        layout.addWidget(subtitle)
         layout.addWidget(self._tabs)
-        self.setMinimumHeight(340)
+        self.setMinimumHeight(280)
 
     def update_frame(self, frame: FrameData) -> None:
         self._left.show_hand(frame.hand(HANDEDNESS_LEFT))
