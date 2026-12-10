@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QFontDatabase
+from PySide6.QtGui import QFontDatabase, QFontMetrics
 from PySide6.QtWidgets import (
     QAbstractItemView, QFrame, QHeaderView, QLabel, QTableWidget, QTableWidgetItem,
     QTabWidget, QVBoxLayout, QWidget,
@@ -29,6 +29,7 @@ class LandmarkTable(QTableWidget):
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.setTabKeyNavigation(False)
         self.setAlternatingRowColors(True)
         header = self.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
@@ -38,6 +39,12 @@ class LandmarkTable(QTableWidget):
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         figures = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
         figures.setPixelSize(12)
+        # Reserve room for a signed value and the delegate's cell padding.
+        coordinate_width = QFontMetrics(figures).horizontalAdvance("-0.0000") + 16
+        for col in range(2, len(HEADERS)):
+            header.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
+            header.resizeSection(col, coordinate_width)
+        header.setStretchLastSection(True)
         for row in range(NUM_LANDMARKS):
             for col in range(len(HEADERS)):
                 item = QTableWidgetItem("")

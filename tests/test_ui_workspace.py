@@ -1,4 +1,6 @@
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QImage
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QPushButton
 
 from signbridge.core.config import AppConfig
@@ -7,7 +9,7 @@ from signbridge.ui.main_window import MainWindow
 from signbridge.ui.styles import STYLESHEET
 
 
-def test_workspace_fits_at_minimum_size(qapp):
+def test_workspace_fits_at_minimum_size(qapp, frame_factory):
     window = MainWindow(AppConfig())
     window.setStyleSheet(STYLESHEET)
     window.resize(900, 600)
@@ -19,14 +21,34 @@ def test_workspace_fits_at_minimum_size(qapp):
         assert not window.recording_panel.start_btn.isEnabled()
         for button in (window.start_btn, window.stop_btn, window.settings_btn):
             assert window.rect().contains(button.mapTo(window, button.rect().bottomRight()))
+        window.landmark_panel.update_frame(frame_factory(1, 2))
         for index in range(2):
             tabs = window.landmark_panel._tabs
             tabs.setCurrentIndex(index)
             qapp.processEvents()
-            assert tabs.currentWidget().horizontalScrollBar().maximum() == 0
+            table = tabs.currentWidget()
+            assert table.horizontalScrollBar().maximum() == 0
+            for col in range(2, 5):
+                # The delegate's size hint includes the font and cell padding.
+                assert table.columnWidth(col) >= table.sizeHintForColumn(col)
         assert all(isinstance(button, QPushButton) for button in (
             window.settings_btn, window.recording_panel.json_btn, window.recording_panel.csv_btn,
         ))
+    finally:
+        window.close()
+
+
+def test_tab_leaves_landmark_table(qapp):
+    window = MainWindow(AppConfig())
+    window.show()
+    table = window.landmark_panel._tabs.currentWidget()
+    try:
+        for key in (Qt.Key.Key_Tab, Qt.Key.Key_Backtab):
+            table.setFocus()
+            qapp.processEvents()
+            assert table.hasFocus()
+            QTest.keyClick(table, key)
+            assert not table.hasFocus()
     finally:
         window.close()
 
