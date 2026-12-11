@@ -61,19 +61,23 @@ QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus,
 QTableWidget:focus {{ border: 1px solid {ACCENT}; }}
 QCheckBox:focus {{ outline: 1px solid {ACCENT}; }}
 
-QFrame#sourceSelector {{ background: {VIEWFINDER}; border: 1px solid {BORDER};
-                         border-radius: 9px; }}
-QPushButton#sourceSegment {{ background: transparent; border: 1px solid transparent;
-                             border-radius: 7px; padding: 0 8px; min-height: 28px;
-                             color: {SECONDARY}; font-weight: 500; }}
-QPushButton#sourceSegment:enabled:hover {{ background: #1B1E23; color: {TEXT}; }}
-QPushButton#sourceSegment:checked {{ background: {RAISED}; border-color: {BORDER};
-                                      color: {TEXT}; }}
-QPushButton#sourceSegment:checked:enabled:hover {{ background: #292D34; }}
-QPushButton#sourceSegment:disabled {{ background: transparent; border-color: transparent;
-                                      color: {TEXT_MUTED}; }}
-QPushButton#sourceSegment:focus, QPushButton#sourceSegment:checked:focus {{
+QFrame#sourceSelector, QFrame#modeSelector {{ background: {VIEWFINDER}; border: 1px solid {BORDER};
+                                     border-radius: 9px; }}
+QPushButton#sourceSegment, QPushButton#modeSegment {{ background: transparent; border: 1px solid transparent;
+                                     border-radius: 7px; padding: 0 8px; min-height: 28px;
+                                     color: {SECONDARY}; font-weight: 500; }}
+QPushButton#sourceSegment:enabled:hover, QPushButton#modeSegment:enabled:hover {{
+    background: #1B1E23; color: {TEXT}; }}
+QPushButton#sourceSegment:checked, QPushButton#modeSegment:checked {{
+    background: {RAISED}; border-color: {BORDER}; color: {TEXT}; }}
+QPushButton#sourceSegment:checked:enabled:hover, QPushButton#modeSegment:checked:enabled:hover {{
+    background: #292D34; }}
+QPushButton#sourceSegment:disabled, QPushButton#modeSegment:disabled {{
+    background: transparent; border-color: transparent; color: {TEXT_MUTED}; }}
+QPushButton#sourceSegment:focus, QPushButton#sourceSegment:checked:focus,
+QPushButton#modeSegment:focus, QPushButton#modeSegment:checked:focus {{
     border-color: {ACCENT}; }}
+QPushButton#greekLetter {{ font-size: 16px; min-width: 48px; min-height: 38px; }}
 
 QTableWidget {{ background: {VIEWFINDER}; alternate-background-color: {SURFACE};
                 border: 1px solid {BORDER}; border-radius: 4px;

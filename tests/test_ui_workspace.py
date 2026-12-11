@@ -26,8 +26,18 @@ def test_workspace_fits_at_minimum_size(qapp, frame_factory, scrollbar_width, ta
         assert window.capture_btn.text() == "Start camera"
         assert window.capture_btn.isEnabled()
         assert not window.recording_panel.record_btn.isEnabled()
-        for button in (window.capture_btn, window.settings_btn):
+        for button in (window.capture_btn, window.settings_btn,
+                       window.mode_selector.track_button,
+                       window.mode_selector.train_button):
             assert window.rect().contains(button.mapTo(window, button.rect().bottomRight()))
+        window.mode_selector.train_button.click()
+        qapp.processEvents()
+        assert window.train_panel.isVisible()
+        assert window.recording_panel.isHidden()
+        window.mode_selector.track_button.click()
+        qapp.processEvents()
+        assert window.recording_panel.isVisible()
+        assert window.train_panel.isHidden()
         window.landmark_panel.update_frame(frame_factory(1, 2))
         for index in range(2):
             tabs = window.landmark_panel._tabs

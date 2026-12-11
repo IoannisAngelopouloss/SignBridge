@@ -12,8 +12,9 @@ in the other.
 
 > **Current release: v0.1.0 --- Stage 1.** SignBridge currently tracks
 > hands through a webcam, or through a shared screen or window, visualises
-> their 21 landmarks in real time, and records landmark data for future
-> machine-learning work. **It does not recognise or translate sign
+> their 21 landmarks in real time, records landmark sessions, and collects
+> labeled current-pose samples in Train Mode for future machine-learning
+> work. **It does not train a model, recognise signs, or translate sign
 > language yet.**
 
 ------------------------------------------------------------------------
@@ -42,7 +43,14 @@ in the other.
 -   Landmark table showing each point's index, name and normalised `x`,
     `y` and `z` coordinates.
 -   Recording of landmark data with timestamps.
--   JSON and CSV export.
+-   **Track and Train modes:** switch workspaces without interrupting live
+    camera capture or hand tracking.
+-   **Train Mode dataset collection:** capture the current one- or two-hand
+    pose, assign one of 24 uppercase Greek letters or a custom label, and
+    monitor per-label sample counts.
+-   Persistent local working dataset, saved after every accepted label.
+-   JSON and CSV export for both landmark recordings and labeled training
+    datasets.
 -   Background camera processing so the interface remains responsive.
 -   Camera and tracking settings, including camera index, maximum hands,
     confidence thresholds, resolution and mirrored preview.
@@ -93,7 +101,9 @@ src/signbridge/
 ├── data/
 │   ├── schemas.py          # Export schemas and session metadata
 │   ├── recorder.py         # In-memory landmark recording
-│   └── exporter.py         # JSON and CSV export
+│   ├── exporter.py         # JSON and CSV export
+│   ├── training_dataset.py # Labeled pose types and persistent store
+│   └── training_exporter.py # Training dataset JSON and CSV export
 ├── ui/                     # Main window, panels, settings and styles
 └── utils/
     └── logger.py           # Logging utilities
@@ -238,8 +248,8 @@ Run the automated test suite from the repository root:
 python -m pytest -v
 ```
 
-**Latest reported local test result:** 32 tests passed in 1.85 seconds on
-Python 3.12.10.
+**Previously reported baseline:** 32 tests passed in 1.85 seconds on
+Python 3.12.10 before the Train Mode dataset-collection changes.
 
   Test area                     Passed
   --------------------------- --------
@@ -253,11 +263,13 @@ Python 3.12.10.
 
 The real-model blank-frame test is skipped until the model has been
 downloaded. Test results can vary as the codebase changes; run the suite
-locally to verify the current checkout.
+locally to verify the current checkout. The Train Mode tests are part of
+the current checkout and are included in that local verification step.
 
 ## Using the application
 
-1.  Launch SignBridge.
+1.  Launch SignBridge and choose **Track** or **Train** in the top bar.
+    Switching modes does not stop an active camera source.
 2.  Choose **Camera** or **Screen**, then select **Start camera** or
     **Start screen capture**. The same button stops capture.
 3.  With screen capture, choose a display or an open window in the Share
@@ -267,9 +279,12 @@ locally to verify the current checkout.
     content.
 5.  Inspect the live skeleton overlay, confidence indicators and
     landmark table.
-6.  Select **Start recording** to record landmark data. The same button
-    stops recording.
-7.  When finished, export the session as JSON or CSV.
+6.  In **Track Mode**, select **Start recording** to record a landmark
+    session. The same button stops recording.
+7.  In **Train Mode**, select **Capture current pose**, then choose a
+    Greek letter or enter a custom label. Cancelling the label dialog
+    discards the capture.
+8.  Export the Track session or the labeled Train dataset as JSON or CSV.
 
 The application releases the webcam and stops screen capture when capture is
 stopped or the window closes. If there is unexported recording data, the
@@ -277,13 +292,33 @@ application asks before quitting.
 
 ## Landmark data and exports
 
-SignBridge exports landmark recordings in JSON and CSV formats.
+SignBridge exports landmark recordings and labeled training datasets in
+JSON and CSV formats.
 
--   **JSON** preserves session metadata, frame timestamps, frame
+-   **Track JSON** preserves session metadata, frame timestamps, frame
     numbers, hand labels, confidence values and landmark coordinates. It
     also preserves frames in which no hands were detected.
--   **CSV** uses a long format with one row per landmark, making it
+-   **Track CSV** uses a long format with one row per landmark, making it
     convenient for data analysis and future machine-learning pipelines.
+-   **Train JSON** preserves the canonical labeled dataset, including its
+    schema version, anonymous participant identifier, total and per-label
+    counts, timestamps, source, handedness, confidence and all landmarks.
+-   **Train CSV** contains one row per landmark and repeats the sample ID
+    and label on every row.
+
+Train Mode stores only the current one- or two-hand landmarks. It never
+stores raw images or video, and this phase does not train or load a model.
+The working dataset is saved locally after every accepted label at:
+
+``` text
+<user data directory>/datasets/gsl_alphabet/dataset.json
+```
+
+On Windows and macOS, `<user data directory>` is the per-user SignBridge
+application-data directory. On Linux, it follows `XDG_DATA_HOME` and
+defaults to `~/.local/share/SignBridge`. The working dataset is outside the
+repository. **Clear dataset** asks for confirmation before removing its
+persisted samples.
 
 Coordinates are normalised to the source image. The camera preview is
 mirrored by default, but MediaPipe receives the unmirrored image so that
@@ -298,8 +333,11 @@ without permission.
 ## Privacy and limitations
 
 SignBridge is designed to process camera and screen frames locally. It
-does not record or store raw video. Landmark data is recorded only after
-the user starts recording and is written to files when exported.
+does not record or store raw video. Track Mode records landmark sessions
+only after the user starts recording. Train Mode stores a current landmark
+pose only after the user confirms a non-empty label, and persists that
+labeled sample locally. Exported datasets remain sensitive even though no
+raw video is included.
 
 Current limitations include:
 
@@ -339,7 +377,7 @@ current release.
                           landmarks, live
                           coordinates and export
 
-  2                       Dataset collection,     Planned
+  2                       Dataset collection,     In progress
                           sign labels,            
                           participant management, 
                           consent and provenance  
