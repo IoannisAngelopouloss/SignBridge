@@ -7,9 +7,9 @@ from signbridge.ui.settings_dialog import SettingsDialog
 
 def test_window_builds_and_buttons_initial_state(monkeypatch, tmp_path):
     win = MainWindow(AppConfig())
-    assert win.start_btn.isEnabled() and not win.stop_btn.isEnabled()
+    assert win.capture_btn.isEnabled() and win.capture_btn.text() == "Start camera"
     rp = win.recording_panel
-    assert not rp.start_btn.isEnabled() and not rp.json_btn.isEnabled()
+    assert not rp.record_btn.isEnabled() and not rp.json_btn.isEnabled()
     assert win.landmark_panel._left.rowCount() == 21
 
 

@@ -14,6 +14,9 @@ from PySide6.QtCore import QThread, Signal
 from PySide6.QtGui import QImage
 
 from signbridge.camera.camera_manager import CameraError, CameraManager
+from signbridge.camera.screen_capture import (
+    ScreenCaptureEnded, ScreenCaptureError, ScreenSource,
+)
 from signbridge.core.config import AppConfig
 from signbridge.core.model_assets import download_model, is_current_model
 from signbridge.utils.logger import get_logger
@@ -41,8 +44,9 @@ class CameraWorker(QThread):
         result_ready(FrameData): landmarks for *every* processed frame (small,
             so recording never misses frames).
         stats_ready(float, int, int): FPS, frame width, frame height.
-        camera_started(int, int): actual resolution once the camera is live.
+        camera_started(int, int): actual resolution once capture is live.
         camera_error(str): human-readable fatal error; the thread then exits.
+        source_ended(): the shared screen or window closed; the thread then exits.
     """
 
     frame_ready = Signal(QImage)
@@ -50,10 +54,13 @@ class CameraWorker(QThread):
     stats_ready = Signal(float, int, int)
     camera_started = Signal(int, int)
     camera_error = Signal(str)
+    source_ended = Signal()
 
-    def __init__(self, config: AppConfig, parent=None) -> None:
+    def __init__(self, config: AppConfig, parent=None, *, screen: ScreenSource | None = None) -> None:
         super().__init__(parent)
         self._config = config
+        self._screen = screen
+        self.mirror_display = config.mirror_display and screen is None
         self._ui_ready = threading.Event()
         self._ui_ready.set()
 
@@ -69,7 +76,7 @@ class CameraWorker(QThread):
 
     def run(self) -> None:  # noqa: D401 - QThread entry point
         cfg = self._config
-        camera: CameraManager | None = None
+        source: CameraManager | ScreenSource | None = None
         tracker: HandTracker | None = None
         try:
             model_path = cfg.model_path
@@ -82,32 +89,40 @@ class CameraWorker(QThread):
                         return
                     raise ModelNotFoundError(
                         f"Could not download the hand model: {exc}\n\n"
-                        "Check your internet connection and select Start Camera to retry."
+                        "Check your internet connection and start capture again to retry."
                     ) from exc
             elif not model_path.is_file():
                 raise ModelNotFoundError(model_missing_message(model_path))
             if self.isInterruptionRequested():
                 return
-            camera = CameraManager(cfg.camera_index, cfg.frame_width, cfg.frame_height)
-            camera.open()
+            source = self._screen or CameraManager(cfg.camera_index, cfg.frame_width, cfg.frame_height)
+            source.open()
+            if self.isInterruptionRequested():
+                return
             tracker = HandTracker(cfg)
-            width, height = camera.resolution
-            self.camera_started.emit(width, height)
-            self._loop(camera, tracker)
-        except (CameraError, ModelNotFoundError) as exc:
+            width, height = source.resolution
+            announced = width > 0 and height > 0
+            if announced:
+                self.camera_started.emit(width, height)
+            self._loop(source, tracker, announced)
+        except ScreenCaptureEnded:
+            self.source_ended.emit()
+        except (CameraError, ScreenCaptureError, ModelNotFoundError) as exc:
             log.error("%s", exc)
             self.camera_error.emit(str(exc))
         except Exception as exc:  # last-resort guard: never crash the GUI
             log.exception("Unexpected error in camera worker")
             self.camera_error.emit(f"Unexpected error: {exc}")
         finally:
-            if tracker is not None:
-                tracker.close()
-            if camera is not None:
-                camera.release()
+            try:
+                if source is not None:
+                    source.release()
+            finally:
+                if tracker is not None:
+                    tracker.close()
 
-    def _loop(self, camera: CameraManager, tracker: HandTracker) -> None:
-        cfg = self._config
+    def _loop(self, source: CameraManager | ScreenSource, tracker: HandTracker,
+              announced: bool) -> None:
         start = time.monotonic()
         frame_number = 0
         failures = 0
@@ -115,14 +130,18 @@ class CameraWorker(QThread):
         window_frames = 0
 
         while not self.isInterruptionRequested():
-            frame = camera.read()
+            frame = source.read()
             if frame is None:
                 failures += 1
-                if failures >= MAX_CONSECUTIVE_READ_FAILURES:
+                if self._screen is None and failures >= MAX_CONSECUTIVE_READ_FAILURES:
                     raise CameraError("The camera stopped responding (disconnected?).")
                 time.sleep(0.03)
                 continue
             failures = 0
+
+            if not announced:
+                self.camera_started.emit(frame.shape[1], frame.shape[0])
+                announced = True
 
             timestamp_ms = int((time.monotonic() - start) * 1000)
             hands = tracker.detect(frame, timestamp_ms)  # raw, unmirrored frame
@@ -131,8 +150,8 @@ class CameraWorker(QThread):
 
             if self._ui_ready.is_set():
                 self._ui_ready.clear()
-                display = cv2.flip(frame, 1) if cfg.mirror_display else frame
-                draw_hands(display, hands, mirror=cfg.mirror_display)
+                display = cv2.flip(frame, 1) if self.mirror_display else frame
+                draw_hands(display, hands, mirror=self.mirror_display)
                 self.frame_ready.emit(self._to_qimage(display))
 
             window_frames += 1

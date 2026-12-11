@@ -11,9 +11,10 @@ output in one direction, and sign recognition with text or speech output
 in the other.
 
 > **Current release: v0.1.0 --- Stage 1.** SignBridge currently tracks
-> hands through a webcam, visualises their 21 landmarks in real time,
-> and records landmark data for future machine-learning work. **It does
-> not recognise or translate sign language yet.**
+> hands through a webcam, or through a shared screen or window, visualises
+> their 21 landmarks in real time, and records landmark data for future
+> machine-learning work. **It does not recognise or translate sign
+> language yet.**
 
 ------------------------------------------------------------------------
 
@@ -30,6 +31,9 @@ in the other.
 ## Current features
 
 -   Live webcam capture with support for up to two hands.
+-   Screen and window capture on Windows, macOS and Linux through Qt
+    Multimedia. SignBridge lists displays and open windows in its own
+    picker; Linux Wayland uses the desktop portal's sharing dialog.
 -   MediaPipe Hand Landmarker detection using the Tasks API in VIDEO
     mode.
 -   Visual hand-skeleton overlay with 21 landmarks per detected hand.
@@ -42,8 +46,8 @@ in the other.
 -   Background camera processing so the interface remains responsive.
 -   Camera and tracking settings, including camera index, maximum hands,
     confidence thresholds, resolution and mirrored preview.
--   Local-first processing: raw webcam video is not recorded or stored
-    by the application.
+-   Local-first processing: raw webcam and screen video is not recorded
+    or stored by the application.
 
 ## Screenshots
 
@@ -61,6 +65,9 @@ skeleton. 2. Landmark panel showing the 21 points for a detected hand.
   Desktop UI             PySide6                     Native application interface
   Hand tracking          MediaPipe Hand Landmarker   Detects hand landmarks
   Camera and drawing     OpenCV                      Webcam frames and skeleton overlay
+  Screen capture         Qt Multimedia               Display and window frames, with an
+                                                     in-app picker (system portal on
+                                                     Wayland)
   Numerical operations   NumPy                       Image and landmark operations
   Data export            Python JSON / CSV           Stores recorded landmark data
   Testing                pytest                      Automated test suite
@@ -77,7 +84,8 @@ src/signbridge/
 ├── core/                   # Configuration and shared constants
 ├── camera/
 │   ├── camera_manager.py   # Camera lifecycle and frame capture
-│   └── camera_worker.py    # Background capture and processing thread
+│   ├── screen_capture.py   # Display and window capture via Qt Multimedia
+│   └── camera_worker.py    # Background processing thread
 ├── vision/
 │   ├── landmarks.py        # Immutable landmark and frame data models
 │   ├── hand_tracker.py     # MediaPipe Hand Landmarker integration
@@ -94,10 +102,10 @@ src/signbridge/
 ### Data flow
 
 ``` text
-Webcam
+Webcam or screen
   |
   v
-CameraManager
+CameraManager or ScreenCapture / QtScreenCapture
   |
   v
 CameraWorker (background thread)
@@ -137,8 +145,12 @@ For more detail, see [`docs/architecture.md`](docs/architecture.md).
 
 -   Python **3.10--3.12** (Python 3.12 is the tested version for this
     release).
--   A working webcam.
+-   A working webcam for camera input.
 -   macOS, Windows 10+, or Linux with a supported Qt environment.
+-   Screen and window capture requires Windows 10 version 1809 or later,
+    macOS with Screen Recording permission, or Linux with a supported Qt
+    Multimedia backend. Linux Wayland also requires `xdg-desktop-portal`
+    and PipeWire.
 -   Internet access for the initial hand-model download.
 
 ### 1. Clone the repository
@@ -203,11 +215,12 @@ Each successful push to `main` creates a separate prerelease under GitHub
 - **Windows x64:** open `SignBridge.exe` and keep its supporting files in place.
 - **Linux x64:** run `./SignBridge` from the extracted directory. The build
   targets Ubuntu 22.04; other distributions may need additional system libraries.
-- **macOS Apple Silicon:** open `SignBridge.app` and allow camera access when
-  prompted. The app is not notarized, so Gatekeeper may block it.
+- **macOS Apple Silicon:** open `SignBridge.app` and allow camera and screen
+  recording access when prompted. The app is not notarized, so Gatekeeper may
+  block it.
 
 No Python or uv installation is required. The first time you select **Start
-Camera**, SignBridge downloads the MediaPipe hand model to your user data
+camera**, SignBridge downloads the MediaPipe hand model to your user data
 folder. After that it can run offline. Recordings are exported outside the
 application bundle.
 
@@ -219,8 +232,8 @@ Run the automated test suite from the repository root:
 python -m pytest -v
 ```
 
-**Latest reported local test result:** 27 tests passed in 1.76 seconds
-on Python 3.12.10.
+**Latest reported local test result:** 32 tests passed in 1.85 seconds on
+Python 3.12.10.
 
   Test area                     Passed
   --------------------------- --------
@@ -228,8 +241,9 @@ on Python 3.12.10.
   Constants & configuration         11
   Data                               5
   UI                                 3
+  UI workspace                       5
   Vision                             5
-  **Total**                     **27**
+  **Total**                     **32**
 
 The real-model blank-frame test is skipped until the model has been
 downloaded. Test results can vary as the codebase changes; run the suite
@@ -238,17 +252,22 @@ locally to verify the current checkout.
 ## Using the application
 
 1.  Launch SignBridge.
-2.  Select **Start Camera**.
-3.  Position one or both hands in the camera view.
-4.  Inspect the live skeleton overlay, confidence indicators and
+2.  Choose **Camera** or **Screen**, then select **Start camera** or
+    **Start screen capture**. The same button stops capture.
+3.  With screen capture, choose a display or an open window in the Share
+    dialog. Linux Wayland opens the system sharing dialog instead. On
+    macOS, allow Screen Recording when prompted.
+4.  Position one or both hands in the camera view, or in the shared screen
+    content.
+5.  Inspect the live skeleton overlay, confidence indicators and
     landmark table.
-5.  Select **Start Recording** to record landmark data.
-6.  Select **Stop Recording** when finished.
-7.  Export the session as JSON or CSV.
+6.  Select **Start recording** to record landmark data. The same button
+    stops recording.
+7.  When finished, export the session as JSON or CSV.
 
-The application releases the webcam when the camera is stopped or the
-window closes. If there is unexported recording data, the application
-asks before quitting.
+The application releases the webcam and stops screen capture when capture is
+stopped or the window closes. If there is unexported recording data, the
+application asks before quitting.
 
 ## Landmark data and exports
 
@@ -260,9 +279,10 @@ SignBridge exports landmark recordings in JSON and CSV formats.
 -   **CSV** uses a long format with one row per landmark, making it
     convenient for data analysis and future machine-learning pipelines.
 
-Coordinates are normalised to the camera image. The preview is mirrored
-by default, but MediaPipe receives the unmirrored image so that
-left/right labels remain consistent with the subject's own hands.
+Coordinates are normalised to the source image. The camera preview is
+mirrored by default, but MediaPipe receives the unmirrored image so that
+left/right labels remain consistent with the subject's own hands. Screen
+capture is never mirrored.
 
 Landmark coordinates can still be personal data. Obtain informed consent
 before collecting data from other people, use appropriate access
@@ -271,9 +291,9 @@ without permission.
 
 ## Privacy and limitations
 
-SignBridge is designed to process camera frames locally. It does not
-record or store raw video. Landmark data is recorded only after the user
-starts recording and is written to files when exported.
+SignBridge is designed to process camera and screen frames locally. It
+does not record or store raw video. Landmark data is recorded only after
+the user starts recording and is written to files when exported.
 
 Current limitations include:
 
@@ -288,6 +308,11 @@ Current limitations include:
     hands can affect tracking.
 -   **Hardware dependence:** processing speed depends on the computer
     and camera settings.
+-   **Screen capture updates:** the captured content produces frames only
+    when it changes, so a still window updates less often than a camera.
+-   **Platform differences:** Wayland uses the system sharing dialog. On
+    X11, only the visible part of a window is captured, and minimized
+    window behaviour depends on the window manager.
 
 Sign languages have their own grammar and structure. A useful GSL system
 cannot be built by simply mapping individual Greek words to hand
@@ -303,9 +328,10 @@ current release.
   Stage                   Goal                    Status
   ----------------------- ----------------------- -----------------------
   1                       Desktop UI, webcam      **Current release**
-                          tracking, 21 hand       
-                          landmarks, live         
-                          coordinates and export  
+                          tracking and screen
+                          capture, 21 hand
+                          landmarks, live
+                          coordinates and export
 
   2                       Dataset collection,     Planned
                           sign labels,            

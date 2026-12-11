@@ -28,6 +28,7 @@ class CameraWidget(QWidget):
         self._image: QImage | None = None
         self._camera_on = False
         self._hands_detected = False
+        self._source_name = "Camera"
         self.setAccessibleName("Camera preview")
         self.setMinimumSize(416, 300)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
@@ -37,6 +38,11 @@ class CameraWidget(QWidget):
         if not active:
             self._image = None
             self._hands_detected = False
+        self.update()
+
+    def set_source_name(self, name: str) -> None:
+        self._source_name = name
+        self.setAccessibleName(f"{name} preview")
         self.update()
 
     def set_hands_detected(self, detected: bool) -> None:
@@ -59,7 +65,7 @@ class CameraWidget(QWidget):
 
         if self._image is None:
             if self._camera_on:
-                self._draw_caption(p, area, "Starting camera…", 16, TEXT_MUTED)
+                self._draw_caption(p, area, f"Starting {self._source_name.lower()}…", 16, TEXT_MUTED)
             else:
                 self._draw_idle(p, area)
             return
@@ -118,9 +124,9 @@ class CameraWidget(QWidget):
 
         caption_top = frame.bottom() + 16
         self._draw_caption(p, QRectF(area.x(), caption_top, area.width(), 28),
-                           "Camera is off", 20, TEXT)
+                           f"{self._source_name} is off", 20, TEXT)
         self._draw_caption(p, QRectF(area.x(), caption_top + 28, area.width(), 20),
-                           "Start the camera to see live hand landmarks", 13, TEXT_MUTED)
+                           f"Start {self._source_name.lower()} to see live hand landmarks", 13, TEXT_MUTED)
 
     def _draw_caption(self, p: QPainter, area: QRectF, text: str, size: int, color: str) -> None:
         font = QFont(self.font())

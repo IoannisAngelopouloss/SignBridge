@@ -41,10 +41,29 @@ QPushButton:disabled {{ color: {TEXT_MUTED}; background: {SURFACE}; }}
 QPushButton#primary:enabled {{ background: {COLOR_BLUE}; border-color: {COLOR_BLUE}; color: white; }}
 QPushButton#primary:enabled:hover {{ background: #2059D6; }}
 QPushButton#primary:enabled:pressed {{ background: #1B4BB7; }}
+QPushButton#primary[mode="stop"]:enabled {{
+    background: {RAISED}; border-color: {BORDER}; color: {TEXT}; }}
+QPushButton#primary[mode="stop"]:enabled:hover {{ background: #292D34; }}
+QPushButton#primary[mode="stop"]:enabled:pressed {{ background: {SURFACE}; }}
+QPushButton#primary[mode="stop"]:enabled:focus {{ border-color: {ACCENT}; }}
 QPushButton:enabled:focus, QPushButton#primary:enabled:focus,
 QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus,
 QTableWidget:focus {{ border: 1px solid {ACCENT}; }}
 QCheckBox:focus {{ outline: 1px solid {ACCENT}; }}
+
+QFrame#sourceSelector {{ background: {VIEWFINDER}; border: 1px solid {BORDER};
+                         border-radius: 9px; }}
+QPushButton#sourceSegment {{ background: transparent; border: 1px solid transparent;
+                             border-radius: 7px; padding: 0 8px; min-height: 28px;
+                             color: {SECONDARY}; font-weight: 500; }}
+QPushButton#sourceSegment:enabled:hover {{ background: #1B1E23; color: {TEXT}; }}
+QPushButton#sourceSegment:checked {{ background: {RAISED}; border-color: {BORDER};
+                                      color: {TEXT}; }}
+QPushButton#sourceSegment:checked:enabled:hover {{ background: #292D34; }}
+QPushButton#sourceSegment:disabled {{ background: transparent; border-color: transparent;
+                                      color: {TEXT_MUTED}; }}
+QPushButton#sourceSegment:focus, QPushButton#sourceSegment:checked:focus {{
+    border-color: {ACCENT}; }}
 
 QTableWidget {{ background: {VIEWFINDER}; alternate-background-color: {SURFACE};
                 border: 1px solid {BORDER}; border-radius: 4px;
@@ -54,6 +73,13 @@ QTableWidget::item:focus {{ border: 1px solid {ACCENT}; }}
 QHeaderView {{ background: {RAISED}; }}
 QHeaderView::section {{ background: {RAISED}; color: {SECONDARY}; border: none;
                         border-bottom: 1px solid {BORDER}; padding: 0 4px; height: 28px; }}
+QTreeWidget {{ background: {VIEWFINDER}; border: 1px solid {BORDER}; border-radius: 8px;
+               selection-background-color: #24395B; selection-color: {TEXT}; }}
+QTreeWidget::item {{ padding: 7px 8px; }}
+QTreeWidget::item:hover {{ background: {SURFACE}; }}
+QTreeWidget::item:selected {{ background: #24395B; color: {TEXT}; }}
+QTreeWidget::item:disabled {{ color: {TEXT_MUTED}; }}
+QTreeWidget:focus {{ border: 1px solid {ACCENT}; }}
 QTabWidget::pane {{ border: none; top: 4px; }}
 QTabBar::tab {{ background: {SURFACE}; color: {SECONDARY}; padding: 4px 12px;
                 border: 1px solid transparent; border-radius: 8px; min-height: 20px; }}

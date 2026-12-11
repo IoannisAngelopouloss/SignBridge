@@ -23,10 +23,10 @@ def test_workspace_fits_at_minimum_size(qapp, frame_factory, scrollbar_width, ta
     qapp.processEvents()
     try:
         assert (window.width(), window.height()) == (900, 600)
-        assert window.start_btn.text() == "Start camera"
-        assert window.start_btn.isEnabled()
-        assert not window.recording_panel.start_btn.isEnabled()
-        for button in (window.start_btn, window.stop_btn, window.settings_btn):
+        assert window.capture_btn.text() == "Start camera"
+        assert window.capture_btn.isEnabled()
+        assert not window.recording_panel.record_btn.isEnabled()
+        for button in (window.capture_btn, window.settings_btn):
             assert window.rect().contains(button.mapTo(window, button.rect().bottomRight()))
         window.landmark_panel.update_frame(frame_factory(1, 2))
         for index in range(2):

@@ -13,15 +13,20 @@ from PySide6.QtWidgets import (
 )
 
 from signbridge.camera.camera_worker import CameraWorker
+from signbridge.camera.screen_capture import (
+    ScreenCapture, ScreenSource, screen_capture_supported, system_picker_required,
+)
 from signbridge.core.config import DEFAULT_EXPORT_DIR, AppConfig
 from signbridge.core.constants import APP_NAME, APP_VERSION
 from signbridge.data.exporter import export_csv, export_json
 from signbridge.data.recorder import Recorder
 from signbridge.data.schemas import SessionMetadata
 from signbridge.ui.camera_widget import CameraWidget
+from signbridge.ui.capture_dialog import CapturePickerDialog
 from signbridge.ui.landmark_panel import LandmarkPanel
 from signbridge.ui.recording_panel import RecordingPanel
 from signbridge.ui.settings_dialog import SettingsDialog
+from signbridge.ui.source_selector import SourceSelector
 from signbridge.ui.status_panel import StatusPanel
 from signbridge.utils.logger import get_logger
 from signbridge.vision.hand_tracker import model_missing_message
@@ -54,6 +59,9 @@ class MainWindow(QMainWindow):
         self.config = config or AppConfig.load()
         self.recorder = Recorder(self.config.max_recording_frames, self.config.record_empty_frames)
         self._worker: CameraWorker | None = None
+        self._capture_live = False
+        self._capture_size: tuple[int, int] | None = None
+        self._screen: ScreenCapture | None = None
         self._unsaved = False
         self._hands_seen = False
 
@@ -73,17 +81,21 @@ class MainWindow(QMainWindow):
         outer.addWidget(self._build_topbar())
 
         self.camera_widget = CameraWidget()
-        self.start_btn = QPushButton("Start camera")
-        self.start_btn.setObjectName("primary")
-        self.stop_btn = QPushButton("Stop camera")
+        options = [("Camera", "camera", "Camera")]
+        if screen_capture_supported():
+            options.append(("Screen", "screen", "Screen capture"))
+        self.source_selector = SourceSelector(options)
+        self.source_selector.changed.connect(self._on_source_changed)
+        self.capture_btn = QPushButton("Start camera")
+        self.capture_btn.setObjectName("primary")
+        self.capture_btn.setProperty("mode", "start")
         self.settings_btn = QPushButton("Settings")
-        self.start_btn.clicked.connect(self.start_camera)
-        self.stop_btn.clicked.connect(self.stop_camera)
+        self.capture_btn.clicked.connect(self.toggle_capture)
         self.settings_btn.clicked.connect(self.open_settings)
         buttons = QHBoxLayout()
         buttons.setSpacing(8)
-        buttons.addWidget(self.start_btn)
-        buttons.addWidget(self.stop_btn)
+        buttons.addWidget(self.source_selector)
+        buttons.addWidget(self.capture_btn)
         buttons.addStretch(1)
         buttons.addWidget(self.settings_btn)
         left = QWidget()
@@ -117,7 +129,7 @@ class MainWindow(QMainWindow):
         scroll.setWidgetResizable(True)
         scroll.setWidget(side)
         # Leave room for both scrollbars and platform-specific table fonts.
-        scroll.setMinimumWidth(440)
+        scroll.setMinimumWidth(452)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -142,6 +154,7 @@ class MainWindow(QMainWindow):
         rp.stop_requested.connect(self.stop_recording)
         rp.export_json_requested.connect(lambda: self.export("json"))
         rp.export_csv_requested.connect(lambda: self.export("csv"))
+        self.capture_btn.setFocus()
 
     def _build_topbar(self) -> QFrame:
         bar = QFrame()
@@ -165,67 +178,150 @@ class MainWindow(QMainWindow):
         return bar
 
     def _refresh_buttons(self) -> None:
-        running = self._worker is not None and self._worker.isRunning()
-        self.start_btn.setEnabled(not running)
-        self.stop_btn.setEnabled(running)
+        busy = self._worker is not None
+        stopping = self._worker is not None and self._worker.isInterruptionRequested()
+        self.source_selector.setEnabled(not busy)
+        self.capture_btn.setEnabled(not stopping)
+        self._update_capture_button()
         self.recording_panel.update_state(
-            camera_on=running, recording=self.recorder.is_recording,
+            camera_on=self._capture_live, recording=self.recorder.is_recording,
             has_data=self.recorder.frame_count > 0)
 
-    # -------------------------------------------------------------- camera
+    def _update_capture_button(self) -> None:
+        name = self._source_name()
+        if self._worker is not None:
+            text, mode = f"Stop {name.lower()}", "stop"
+        else:
+            text, mode = f"Start {name.lower()}", "start"
+        self.capture_btn.setText(text)
+        if self.capture_btn.property("mode") != mode:
+            self.capture_btn.setProperty("mode", mode)
+            self.capture_btn.style().unpolish(self.capture_btn)
+            self.capture_btn.style().polish(self.capture_btn)
+
+    def _source_name(self) -> str:
+        return self.source_selector.current_name()
+
+    def _on_source_changed(self) -> None:
+        self.camera_widget.set_source_name(self._source_name())
+        self._reset_live_views()
+        self._refresh_buttons()
+
+    def toggle_capture(self) -> None:
+        if self._worker is not None:
+            self.stop_camera()
+        else:
+            self.start_camera()
+
     def start_camera(self) -> None:
-        if self._worker is not None and self._worker.isRunning():
+        if self._worker is not None:
             return
         needs_model = not self.config.model_path.is_file()
         if needs_model and not self.config.can_download_model:
             QMessageBox.warning(self, "Model missing", model_missing_message(self.config.model_path))
             return
-        worker = CameraWorker(self.config, self)
+        if self.source_selector.current_data() == "screen":
+            target = None
+            if not system_picker_required():
+                dialog = CapturePickerDialog(self)
+                if not dialog.exec():
+                    return
+                target = dialog.selected_target()
+                if target is None:
+                    return
+            try:
+                capture = ScreenCapture(target, self)
+                capture.start()
+            except Exception as exc:
+                self._on_camera_error(f"Could not start screen capture: {exc}")
+                return
+            self._screen = capture
+            self._start_worker(capture)
+        else:
+            self._start_worker()
+
+    def _start_worker(self, screen: ScreenSource | None = None) -> None:
+        worker = CameraWorker(self.config, self, screen=screen)
         worker.camera_started.connect(self._on_camera_started)
         worker.frame_ready.connect(self._on_frame)
         worker.result_ready.connect(self._on_result)
         worker.stats_ready.connect(self.status_panel.update_stats)
         worker.camera_error.connect(self._on_camera_error)
+        worker.source_ended.connect(self._on_source_ended)
         worker.finished.connect(self._on_worker_finished)
         self._worker = worker
-        _set_pill(self.camera_pill, "Downloading hand model…" if needs_model else "Camera: starting…", "warn")
+        status = (f"{self._source_name()}: starting…" if self.config.model_path.is_file()
+                  else "Downloading hand model…")
+        _set_pill(self.camera_pill, status, "warn")
         self.camera_widget.set_camera_active(True)
         worker.start()
         self._refresh_buttons()
 
     def stop_camera(self) -> None:
-        """Stop the camera (and any recording, keeping recorded data)."""
+        """Stop capture (and any recording, keeping recorded data)."""
+        self._capture_live = False
         if self.recorder.is_recording:
             self.stop_recording()
-        if self._worker is not None and self._worker.isRunning():
+        if self._worker is not None:
             self._worker.requestInterruption()
-            self.stop_btn.setEnabled(False)
-            _set_pill(self.camera_pill, "Camera: stopping…", "warn")
+            _set_pill(self.camera_pill, f"{self._source_name()}: stopping…", "warn")
         else:
+            self._stop_screen()
             self._reset_live_views()
-            self._refresh_buttons()
+        self._refresh_buttons()
+
+    def _stop_screen(self) -> None:
+        screen = self._screen
+        if screen is None:
+            return
+        self._screen = None
+        screen.release()
+        screen.deleteLater()
 
     def _reset_live_views(self) -> None:
+        self._capture_live = False
+        self._capture_size = None
         self.camera_widget.set_camera_active(False)
         self.status_panel.reset()
         self.landmark_panel.reset()
-        _set_pill(self.camera_pill, "Camera: off", "idle")
+        _set_pill(self.camera_pill, f"{self._source_name()}: off", "idle")
         _set_pill(self.detection_pill, "Detection: idle", "idle")
         self._hands_seen = False
 
     def _on_camera_started(self, width: int, height: int) -> None:
-        _set_pill(self.camera_pill, f"Camera: on · {width}×{height}", "ok")
+        if self._worker is None or self._worker.isInterruptionRequested():
+            return
+        self._capture_live = True
+        self._capture_size = (width, height)
+        name = self._source_name()
+        _set_pill(self.camera_pill, f"{name}: on · {width}×{height}", "ok")
         _set_pill(self.detection_pill, "Detection: no hands", "active")
-        self.statusBar().showMessage("Camera started")
+        self.statusBar().showMessage(f"{name} started")
+        self._refresh_buttons()
+
+    def _on_source_ended(self) -> None:
+        if self._worker is not None and self._worker.isInterruptionRequested():
+            return
+        self._capture_live = False
+        if self.recorder.is_recording:
+            self.stop_recording()
+            self.statusBar().showMessage(
+                f"Screen capture ended: {self.recorder.frame_count} frames recorded. "
+                "Start again to choose a source.")
+        else:
+            self.statusBar().showMessage(
+                "Screen capture ended. Start again to choose a source.")
 
     def _on_camera_error(self, message: str) -> None:
         if self._worker is not None and self._worker.isInterruptionRequested():
             return
-        log.error("Camera error: %s", message)
+        self._capture_live = False
+        name = self._source_name()
+        log.error("%s error: %s", name, message)
         if self.recorder.is_recording:
             self.stop_recording()
-        _set_pill(self.camera_pill, "Camera: error", "error")
-        QMessageBox.critical(self, "Camera error", message)
+        _set_pill(self.camera_pill, f"{name}: error", "error")
+        QMessageBox.critical(self, f"{name} error", message)
 
     def _on_worker_finished(self) -> None:
         """Worker thread ended (user stop, or after an error)."""
@@ -234,11 +330,12 @@ class MainWindow(QMainWindow):
             return  # an old worker that stop_camera() already handled
         error_state = self.camera_pill.property("state") == "error"
         self._worker = None
+        self._stop_screen()
         if sender is not None:
             sender.deleteLater()
         self._reset_live_views()
         if error_state:
-            _set_pill(self.camera_pill, "Camera: error", "error")
+            _set_pill(self.camera_pill, f"{self._source_name()}: error", "error")
         self._refresh_buttons()
         if getattr(self, "_close_after_stop", False):
             self.close()
@@ -268,11 +365,15 @@ class MainWindow(QMainWindow):
     def _session_metadata(self) -> SessionMetadata:
         cfg = self.config
         size = self.status_panel._values["Resolution"].text()
+        is_camera = self.source_selector.current_data() == "camera"
+        width, height = self._capture_size or (cfg.frame_width, cfg.frame_height)
         return SessionMetadata(source={
-            "camera_index": cfg.camera_index,
-            "resolution": size if size != "—" else f"{cfg.frame_width} × {cfg.frame_height}",
-            "display_mirrored": cfg.mirror_display,
-            "coordinates": "normalised [0,1], unmirrored camera image; "
+            "input": "camera" if is_camera else "screen_capture",
+            **({"camera_index": cfg.camera_index} if is_camera else {}),
+            "resolution": size if size != "—" else f"{width} × {height}",
+            "display_mirrored": (self._worker.mirror_display if self._worker
+                                 else cfg.mirror_display and is_camera),
+            "coordinates": "normalised [0,1], unmirrored source image; "
                            "handedness = subject's own hand",
             "model": cfg.model_path.name,
             "max_hands": cfg.max_hands,
@@ -282,12 +383,14 @@ class MainWindow(QMainWindow):
         })
 
     def start_recording(self) -> None:
-        if self._worker is None or self.recorder.is_recording:
+        if not self._capture_live or self.recorder.is_recording:
             return
         if self._unsaved and QMessageBox.question(
                 self, "Discard recording?",
                 "The previous recording has not been exported. Discard it and start a new one?",
         ) != QMessageBox.StandardButton.Yes:
+            return
+        if not self._capture_live:
             return
         self.recorder.max_frames = self.config.max_recording_frames
         self.recorder.record_empty_frames = self.config.record_empty_frames
@@ -343,7 +446,7 @@ class MainWindow(QMainWindow):
             except (ValueError, OSError) as exc:
                 QMessageBox.warning(self, "Settings", f"Could not apply settings: {exc}")
                 return
-            self.statusBar().showMessage("Settings saved. They apply the next time the camera starts.")
+            self.statusBar().showMessage("Settings saved. They apply the next time capture starts.")
 
     # --------------------------------------------------------------- close
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt API
@@ -356,9 +459,10 @@ class MainWindow(QMainWindow):
             if answer != QMessageBox.StandardButton.Yes:
                 event.ignore()
                 return
-        if self._worker is not None and self._worker.isRunning():
+        if self._worker is not None:
             self._close_after_stop = True
             self.stop_camera()
             event.ignore()
             return
+        self._stop_screen()
         event.accept()

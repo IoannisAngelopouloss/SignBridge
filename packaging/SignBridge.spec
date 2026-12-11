@@ -8,7 +8,7 @@ analysis = Analysis(
     [str(root / 'src/signbridge/__main__.py')],
     pathex=[str(root / 'src')],
     binaries=collect_dynamic_libs('mediapipe', search_patterns=['*.dll', '*.dylib', '*.so', '*.so.*']),
-    hiddenimports=['mediapipe.tasks.c'],
+    hiddenimports=['mediapipe.tasks.c', 'PySide6.QtMultimedia'],
     datas=[(str(root / 'LICENSE'), '.')],
     excludes=['pytest', '_pytest'],
 )

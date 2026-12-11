@@ -17,13 +17,13 @@ class RecordingPanel(QFrame):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("panel")
-        self.start_btn = QPushButton("Start recording")
-        self.stop_btn = QPushButton("Stop recording")
+        self.record_btn = QPushButton("Start recording")
         self.json_btn = QPushButton("Export JSON")
         self.csv_btn = QPushButton("Export CSV")
         self.status = QLabel("Idle")
         self.frames = QLabel("0")
         self.frames.setProperty("role", "figure")
+        self._recording = False
 
         grid = QGridLayout(self)
         grid.setContentsMargins(16, 12, 16, 12)
@@ -33,8 +33,7 @@ class RecordingPanel(QFrame):
         title = QLabel("Recording")
         title.setObjectName("panelTitle")
         grid.addWidget(title, 0, 0, 1, 2)
-        grid.addWidget(self.start_btn, 1, 0)
-        grid.addWidget(self.stop_btn, 1, 1)
+        grid.addWidget(self.record_btn, 1, 0, 1, 2)
         grid.addWidget(self.json_btn, 2, 0)
         grid.addWidget(self.csv_btn, 2, 1)
         for row, (name, widget) in enumerate((("Status", self.status), ("Captured frames", self.frames)), 3):
@@ -44,15 +43,21 @@ class RecordingPanel(QFrame):
             widget.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             grid.addWidget(widget, row, 1)
 
-        self.start_btn.clicked.connect(self.start_requested)
-        self.stop_btn.clicked.connect(self.stop_requested)
+        self.record_btn.clicked.connect(self._on_record_clicked)
         self.json_btn.clicked.connect(self.export_json_requested)
         self.csv_btn.clicked.connect(self.export_csv_requested)
         self.update_state(camera_on=False, recording=False, has_data=False)
 
+    def _on_record_clicked(self) -> None:
+        if self._recording:
+            self.stop_requested.emit()
+        else:
+            self.start_requested.emit()
+
     def update_state(self, camera_on: bool, recording: bool, has_data: bool) -> None:
-        self.start_btn.setEnabled(camera_on and not recording)
-        self.stop_btn.setEnabled(recording)
+        self._recording = recording
+        self.record_btn.setText("Stop recording" if recording else "Start recording")
+        self.record_btn.setEnabled(camera_on or recording)
         can_export = has_data and not recording
         self.json_btn.setEnabled(can_export)
         self.csv_btn.setEnabled(can_export)
