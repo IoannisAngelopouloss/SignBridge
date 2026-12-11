@@ -1,3 +1,4 @@
+
 import json
 
 from PySide6.QtWidgets import QDialog, QMessageBox
@@ -24,6 +25,9 @@ class FakeLabelDialog:
     def selected_label(self):
         return self.label
 
+    def deleteLater(self):
+        pass
+
 
 def test_window_builds_and_buttons_initial_state(monkeypatch, tmp_path):
     win = MainWindow(AppConfig())
@@ -41,14 +45,16 @@ def test_results_update_panels_and_recording(frame_factory, monkeypatch, tmp_pat
     assert left.item(0, 1).text() == "WRIST" and left.item(0, 2).text() == "0.2000"
     assert win.detection_pill.property("state") == "ok"
 
-    win.recorder.start(win._session_metadata())  # simulate Start Recording
+    win.recorder.start(win._session_metadata())
     for n in range(2, 6):
         win._on_result(frame_factory(n, 1 if n % 2 else 0))
     win.recorder.stop()
     assert win.recorder.frame_count == 4
 
-    monkeypatch.setattr("signbridge.ui.main_window.QFileDialog.getSaveFileName",
-                        staticmethod(lambda *a, **k: (str(tmp_path / "out.json"), "")))
+    monkeypatch.setattr(
+        "signbridge.ui.main_window.QFileDialog.getSaveFileName",
+        staticmethod(lambda *a, **k: (str(tmp_path / "out.json"), "")),
+    )
     assert win.export("json") is not None
     doc = json.loads((tmp_path / "out.json").read_text())
     assert doc["metadata"]["frame_count"] == 4
@@ -60,7 +66,10 @@ def test_results_update_panels_and_recording(frame_factory, monkeypatch, tmp_pat
 
 
 def test_mode_switches_panels_without_stopping_capture(frame_factory, tmp_path):
-    win = MainWindow(AppConfig(), training_store=TrainingDatasetStore(tmp_path / "dataset.json"))
+    win = MainWindow(
+        AppConfig(),
+        training_store=TrainingDatasetStore(tmp_path / "dataset.json"),
+    )
     win.show()
     try:
         win._capture_live = True
@@ -78,11 +87,13 @@ def test_mode_switches_panels_without_stopping_capture(frame_factory, tmp_path):
 
 
 def test_entering_train_mode_stops_active_landmark_recording(tmp_path):
-    win = MainWindow(AppConfig(), training_store=TrainingDatasetStore(tmp_path / "dataset.json"))
+    win = MainWindow(
+        AppConfig(),
+        training_store=TrainingDatasetStore(tmp_path / "dataset.json"),
+    )
     win.recorder.start(win._session_metadata())
     try:
         win.mode_selector.train_button.click()
-
         assert not win.recorder.is_recording
     finally:
         win._unsaved = False
@@ -90,7 +101,10 @@ def test_entering_train_mode_stops_active_landmark_recording(tmp_path):
 
 
 def test_capture_rejects_frame_without_hands(frame_factory, tmp_path):
-    win = MainWindow(AppConfig(), training_store=TrainingDatasetStore(tmp_path / "dataset.json"))
+    win = MainWindow(
+        AppConfig(),
+        training_store=TrainingDatasetStore(tmp_path / "dataset.json"),
+    )
     win._capture_live = True
     win._latest_frame = frame_factory(1, hands=0)
     try:
@@ -103,12 +117,18 @@ def test_capture_rejects_frame_without_hands(frame_factory, tmp_path):
 
 
 def test_capture_saves_confirmed_label_and_discards_cancelled_label(
-        frame_factory, monkeypatch, tmp_path):
-    win = MainWindow(AppConfig(), training_store=TrainingDatasetStore(tmp_path / "dataset.json"))
+    frame_factory, monkeypatch, tmp_path
+):
+    win = MainWindow(
+        AppConfig(),
+        training_store=TrainingDatasetStore(tmp_path / "dataset.json"),
+    )
     win._capture_live = True
     win._latest_frame = frame_factory(2, hands=1)
     try:
-        monkeypatch.setattr("signbridge.ui.main_window.LabelPoseDialog", FakeLabelDialog)
+        monkeypatch.setattr(
+            "signbridge.ui.main_window.LabelPoseDialog", FakeLabelDialog
+        )
         win._capture_training_pose()
 
         assert win.training_store.sample_count == 1
@@ -127,12 +147,16 @@ def test_capture_saves_confirmed_label_and_discards_cancelled_label(
 def test_training_dataset_export_and_clear_actions(monkeypatch, tmp_path):
     store = TrainingDatasetStore(tmp_path / "dataset.json")
     win = MainWindow(AppConfig(), training_store=store)
-    landmarks = tuple(Landmark(0.2 + 0.02 * i, 0.3, 0.0) for i in range(21))
+    landmarks = tuple(
+        Landmark(0.2 + 0.02 * i, 0.3, 0.0) for i in range(21)
+    )
     win._latest_frame = FrameData(
-        1730000000.0, 9, (HandData("Right", 0.98, landmarks),))
+        1730000000.0, 9, (HandData("Right", 0.98, landmarks),)
+    )
     store.add("Α", win._latest_frame, "camera")
     win._refresh_dataset_summary()
     output = tmp_path / "export.json"
+
     monkeypatch.setattr(
         "signbridge.ui.main_window.QFileDialog.getSaveFileName",
         staticmethod(lambda *args, **kwargs: (str(output), "")),
@@ -140,11 +164,16 @@ def test_training_dataset_export_and_clear_actions(monkeypatch, tmp_path):
     try:
         win.export_training_dataset("json")
         assert output.is_file()
-        assert json.loads(output.read_text(encoding="utf-8"))["samples"][0]["label"] == "Α"
+        assert (
+            json.loads(output.read_text(encoding="utf-8"))["samples"][0]["label"]
+            == "Α"
+        )
 
         monkeypatch.setattr(
             "signbridge.ui.main_window.QMessageBox.question",
-            staticmethod(lambda *args, **kwargs: QMessageBox.StandardButton.Yes),
+            staticmethod(
+                lambda *args, **kwargs: QMessageBox.StandardButton.Yes
+            ),
         )
         win.clear_training_dataset()
         assert store.sample_count == 0
@@ -154,7 +183,12 @@ def test_training_dataset_export_and_clear_actions(monkeypatch, tmp_path):
 
 
 def test_settings_dialog_roundtrip():
-    cfg = AppConfig(camera_index=1, max_hands=1, frame_width=640, frame_height=480)
+    cfg = AppConfig(
+        camera_index=1,
+        max_hands=1,
+        frame_width=640,
+        frame_height=480,
+    )
     dlg = SettingsDialog(cfg)
     dlg.hands.setValue(2)
     out = dlg.result_config()

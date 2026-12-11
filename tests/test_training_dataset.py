@@ -98,12 +98,15 @@ def test_malformed_sample_shapes_are_ignored(tmp_path, frame_factory):
     path = tmp_path / "dataset.json"
     store = TrainingDatasetStore(path)
     store.add("Α", frame_factory(1), "camera")
-    document = json.loads(path.read_text(encoding="utf-8"))
+
+    original = path.read_text(encoding="utf-8")
+    document = json.loads(original)
 
     document["samples"][0]["hands"] = []
     path.write_text(json.dumps(document), encoding="utf-8")
     assert TrainingDatasetStore(path).sample_count == 0
 
+    document = json.loads(original)
     document["samples"][0]["hands"][0]["landmarks"].pop()
     path.write_text(json.dumps(document), encoding="utf-8")
     assert TrainingDatasetStore(path).sample_count == 0
@@ -140,7 +143,7 @@ def test_failed_add_does_not_change_memory_or_disk(tmp_path, frame_factory, monk
     store.add("Α", frame_factory(1), "camera")
     original = path.read_text(encoding="utf-8")
 
-    def fail_save(self):
+    def fail_save():
         raise OSError("disk unavailable")
 
     monkeypatch.setattr(store, "save", fail_save)
