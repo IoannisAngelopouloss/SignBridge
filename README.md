@@ -219,8 +219,11 @@ Each successful push to `main` creates a separate prerelease under GitHub
   `libva.so.2` error means the media and VA-API runtimes are missing: install
   `libpulse0`, `libva2` and `libva-drm2`.
 - **macOS Apple Silicon:** open `SignBridge.app` and allow camera and screen
-  recording access when prompted. The app is not notarized, so Gatekeeper may
-  block it.
+  recording access when prompted. Screen and window capture need **Screen
+  Recording** permission: grant it in System Settings → Privacy & Security →
+  Screen Recording and restart SignBridge, otherwise no windows are listed and
+  capturing a display fails. The app is not notarized, so Gatekeeper may block
+  it.
 
 No Python or uv installation is required. The first time you select **Start
 camera**, SignBridge downloads the MediaPipe hand model to your user data

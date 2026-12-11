@@ -10,7 +10,9 @@ from PySide6.QtWidgets import (
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
-from signbridge.camera.screen_capture import CaptureTarget, list_capture_targets
+from signbridge.camera.screen_capture import (
+    CaptureTarget, list_capture_targets, macos_screen_recording_granted,
+)
 
 TARGET_ROLE = Qt.ItemDataRole.UserRole
 
@@ -126,13 +128,21 @@ class CapturePickerDialog(QDialog):
                     return
 
     def _update_empty(self, windows: list[CaptureTarget]) -> None:
+        if sys.platform == "darwin" and not macos_screen_recording_granted():
+            self._empty.setText(
+                "SignBridge needs Screen Recording permission to list windows and "
+                "capture the screen. Allow it in System Settings → Privacy & "
+                "Security → Screen Recording, then select Refresh. macOS may "
+                "ask you to restart SignBridge.")
+            self._empty.show()
+            return
         if windows:
             self._empty.hide()
             return
         if sys.platform == "darwin":
             self._empty.setText(
-                "No windows are listed. Allow Screen Recording for SignBridge in "
-                "System Settings, then select Refresh.")
+                "No capturable windows were found. Windows without a title and "
+                "system panels such as the Dock cannot be captured.")
         else:
             self._empty.setText("No capturable windows are available.")
         self._empty.show()

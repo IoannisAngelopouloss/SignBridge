@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import sys
 import threading
 from dataclasses import dataclass
@@ -18,6 +19,16 @@ from PySide6.QtMultimedia import (
 from signbridge.utils.logger import get_logger
 
 log = get_logger(__name__)
+
+MACOS_CORE_GRAPHICS = (
+    "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics"
+)
+
+SCREEN_RECORDING_REQUIRED = (
+    "macOS has not granted Screen Recording permission. Open System Settings → "
+    "Privacy & Security → Screen Recording, turn SignBridge on, then restart "
+    "SignBridge and try again."
+)
 
 
 class ScreenSource(Protocol):
@@ -52,6 +63,25 @@ def screen_capture_supported() -> bool:
 
 def system_picker_required() -> bool:
     return sys.platform == "linux" and QGuiApplication.platformName().startswith("wayland")
+
+
+def macos_screen_recording_granted() -> bool:
+    """Whether macOS allows this app to capture screen content.
+
+    Screen and window capture on macOS go through ScreenCaptureKit, which needs
+    the Screen Recording permission. Returns True on other platforms and when
+    the check cannot be performed, so it is only used to explain failures.
+    """
+    if sys.platform != "darwin":
+        return True
+    try:
+        core_graphics = ctypes.cdll.LoadLibrary(MACOS_CORE_GRAPHICS)
+        preflight = core_graphics.CGPreflightScreenCaptureAccess
+        preflight.restype = ctypes.c_bool
+        return bool(preflight())
+    except Exception:
+        log.debug("Could not query Screen Recording permission", exc_info=True)
+        return True
 
 
 def list_capture_targets() -> list[CaptureTarget]:
@@ -180,6 +210,11 @@ class ScreenCapture(QObject):
         if self._stopped:
             return
         detail = message.strip() or "Screen capture failed."
+        if sys.platform == "darwin" and not macos_screen_recording_granted():
+            log.error("Screen capture denied by macOS: %s", detail)
+            with self._lock:
+                self._error = SCREEN_RECORDING_REQUIRED
+            return
         if self._window_capture is not None and error in (
                 QWindowCapture.Error.CaptureFailed, QWindowCapture.Error.NotFound):
             log.info("Window capture ended: %s", detail)
