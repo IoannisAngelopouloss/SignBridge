@@ -9,7 +9,8 @@ analysis = Analysis(
     pathex=[str(root / 'src')],
     binaries=collect_dynamic_libs('mediapipe', search_patterns=['*.dll', '*.dylib', '*.so', '*.so.*']),
     hiddenimports=['mediapipe.tasks.c', 'PySide6.QtMultimedia'],
-    datas=[(str(root / 'LICENSE'), '.')],
+    datas=[(str(root / 'LICENSE'), '.'),
+           (str(root / 'src/signbridge/ui/assets'), 'signbridge/ui/assets')],
     excludes=['pytest', '_pytest'],
 )
 pyz = PYZ(analysis.pure)

@@ -6,12 +6,13 @@ from dataclasses import replace
 
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout,
-    QLabel, QSpinBox, QVBoxLayout, QWidget,
+    QFrame, QHBoxLayout, QLabel, QSpinBox, QVBoxLayout, QWidget,
 )
 
 from signbridge.core.config import AppConfig
 
 RESOLUTIONS = ((640, 480), (1280, 720), (1920, 1080))
+FIELD_WIDTH = 168
 
 
 def _conf_spin(value: float) -> QDoubleSpinBox:
@@ -23,6 +24,25 @@ def _conf_spin(value: float) -> QDoubleSpinBox:
     return spin
 
 
+def _row_label(text: str) -> QLabel:
+    label = QLabel(text)
+    label.setProperty("role", "secondary")
+    return label
+
+
+def _section_title(text: str) -> QLabel:
+    label = QLabel(text)
+    label.setObjectName("sectionTitle")
+    return label
+
+
+def _rule() -> QFrame:
+    line = QFrame()
+    line.setObjectName("rule")
+    line.setFixedHeight(1)
+    return line
+
+
 class SettingsDialog(QDialog):
     """Edits a copy of the config; call :meth:`result_config` after accept()."""
 
@@ -31,8 +51,12 @@ class SettingsDialog(QDialog):
         self.setWindowTitle("Settings")
         self._config = config
 
-        self.camera = QSpinBox(); self.camera.setRange(0, 9); self.camera.setValue(config.camera_index)
-        self.hands = QSpinBox(); self.hands.setRange(1, 2); self.hands.setValue(config.max_hands)
+        self.camera = QSpinBox()
+        self.camera.setRange(0, 9)
+        self.camera.setValue(config.camera_index)
+        self.hands = QSpinBox()
+        self.hands.setRange(1, 2)
+        self.hands.setValue(config.max_hands)
         self.detect = _conf_spin(config.min_detection_confidence)
         self.presence = _conf_spin(config.min_presence_confidence)
         self.tracking = _conf_spin(config.min_tracking_confidence)
@@ -41,45 +65,73 @@ class SettingsDialog(QDialog):
         current = (config.frame_width, config.frame_height)
         if current not in self._sizes:
             self._sizes.append(current)
-        for w, h in self._sizes:
-            self.resolution.addItem(f"{w} × {h}")
+        for width, height in self._sizes:
+            self.resolution.addItem(f"{width} × {height}")
         self.resolution.setCurrentIndex(self._sizes.index(current))
         self.mirror = QCheckBox("Mirror the preview (selfie view)")
         self.mirror.setChecked(config.mirror_display)
         self.empty = QCheckBox("Record frames without hands")
         self.empty.setChecked(config.record_empty_frames)
 
+        for control in (self.camera, self.hands, self.detect, self.presence, self.tracking):
+            control.setFixedWidth(FIELD_WIDTH)
+            control.setProperty("role", "figure")
+        self.resolution.setFixedWidth(FIELD_WIDTH)
+
         form = QFormLayout()
+        form.setContentsMargins(0, 0, 0, 0)
         form.setHorizontalSpacing(24)
-        form.setVerticalSpacing(8)
-        form.addRow("Camera index", self.camera)
-        form.addRow("Maximum hands", self.hands)
-        form.addRow("Detection confidence", self.detect)
-        form.addRow("Presence confidence", self.presence)
-        form.addRow("Tracking confidence", self.tracking)
-        form.addRow("Camera resolution", self.resolution)
+        form.setVerticalSpacing(12)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.FieldsStayAtSizeHint)
+        form.addRow(_section_title("Camera"))
+        form.addRow(_row_label("Camera index"), self.camera)
+        form.addRow(_row_label("Camera resolution"), self.resolution)
         form.addRow(self.mirror)
+        form.addRow(_rule())
+        form.addRow(_section_title("Detection"))
+        form.addRow(_row_label("Maximum hands"), self.hands)
+        form.addRow(_row_label("Detection confidence"), self.detect)
+        form.addRow(_row_label("Presence confidence"), self.presence)
+        form.addRow(_row_label("Tracking confidence"), self.tracking)
+        form.addRow(_rule())
+        form.addRow(_section_title("Recording"))
         form.addRow(self.empty)
 
-        note = QLabel("Camera and detection changes apply the next time the camera starts.")
-        note.setProperty("role", "muted")
-        note.setWordWrap(True)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        panel = QFrame()
+        panel.setObjectName("panel")
+        panel_layout = QVBoxLayout(panel)
+        panel_layout.setContentsMargins(20, 16, 20, 16)
+        panel_layout.addLayout(form)
+
+        heading = QVBoxLayout()
+        heading.setSpacing(4)
+        title = QLabel("Camera and tracking")
+        title.setObjectName("dialogTitle")
+        subtitle = QLabel("Camera and detection changes apply the next time capture starts")
+        subtitle.setProperty("role", "muted")
+        subtitle.setWordWrap(True)
+        heading.addWidget(title)
+        heading.addWidget(subtitle)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         save = buttons.button(QDialogButtonBox.StandardButton.Ok)
         save.setText("Save settings")
         save.setObjectName("primary")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
+
+        footer = QHBoxLayout()
+        footer.addStretch(1)
+        footer.addWidget(buttons)
+
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 20, 24, 20)
         layout.setSpacing(16)
-        title = QLabel("Camera and tracking")
-        title.setObjectName("panelTitle")
-        layout.addWidget(title)
-        layout.addLayout(form)
-        layout.addWidget(note)
-        layout.addWidget(buttons)
-        self.setMinimumWidth(420)
+        layout.addLayout(heading)
+        layout.addWidget(panel)
+        layout.addLayout(footer)
+        self.setMinimumWidth(408)
 
     def result_config(self) -> AppConfig:
         width, height = self._sizes[self.resolution.currentIndex()]

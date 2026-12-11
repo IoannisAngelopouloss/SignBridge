@@ -214,7 +214,9 @@ Each successful push to `main` creates a separate prerelease under GitHub
 
 - **Windows x64:** open `SignBridge.exe` and keep its supporting files in place.
 - **Linux x64:** run `./SignBridge` from the extracted directory. The build
-  targets Ubuntu 22.04; other distributions may need additional system libraries.
+  targets Ubuntu 22.04; other distributions may need additional system
+  libraries. On Debian/Ubuntu, a `libva-drm.so.2` or `libva.so.2` error means
+  the VA-API runtime is missing: install `libva2` and `libva-drm2`.
 - **macOS Apple Silicon:** open `SignBridge.app` and allow camera and screen
   recording access when prompted. The app is not notarized, so Gatekeeper may
   block it.

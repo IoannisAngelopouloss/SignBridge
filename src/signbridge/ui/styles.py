@@ -1,6 +1,13 @@
 """Near-black graphite theme for the SignBridge capture workspace."""
 
+from pathlib import Path
+
 from signbridge.core.constants import COLOR_BLUE
+
+ASSETS = Path(__file__).resolve().parent / "assets"
+CHECK_ICON = (ASSETS / "check.svg").as_posix()
+CHEVRON_UP = (ASSETS / "chevron-up.svg").as_posix()
+CHEVRON_DOWN = (ASSETS / "chevron-down.svg").as_posix()
 
 BG = "#101114"
 VIEWFINDER = "#0C0D10"
@@ -28,7 +35,10 @@ QLabel[role="secondary"] {{ color: {SECONDARY}; }}
 QLabel[role="figure"] {{ font-family: {MONO}; font-size: 12px; }}
 
 QFrame#panel {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 12px; }}
+QFrame#rule {{ background: {BORDER}; border: none; }}
 QLabel#panelTitle {{ font-size: 14px; font-weight: 600; }}
+QLabel#dialogTitle {{ font-size: 20px; font-weight: 600; }}
+QLabel#sectionTitle {{ font-size: 13px; font-weight: 600; }}
 QSplitter::handle {{ background: {BG}; }}
 QSplitter::handle:hover {{ background: {BORDER}; }}
 QScrollArea {{ border: none; }}
@@ -88,7 +98,45 @@ QTabBar::tab:focus {{ border-color: {ACCENT}; }}
 
 QSpinBox, QDoubleSpinBox, QComboBox {{ background: {RAISED}; border: 1px solid {BORDER};
                 border-radius: 8px; padding: 0 8px; min-height: 34px; }}
-QComboBox QAbstractItemView {{ background: {RAISED}; selection-background-color: #24395B; }}
+QSpinBox, QDoubleSpinBox {{ padding-right: 32px; }}
+QComboBox {{ padding-right: 32px; }}
+QSpinBox[role="figure"], QDoubleSpinBox[role="figure"] {{ font-family: {MONO}; }}
+QComboBox QAbstractItemView {{ background: {RAISED}; border: 1px solid {BORDER};
+                border-radius: 8px; padding: 4px; outline: none;
+                selection-background-color: #24395B; selection-color: {TEXT}; }}
+QComboBox QAbstractItemView::item {{ min-height: 28px; padding: 0 8px; }}
+QComboBox::drop-down {{ subcontrol-origin: border; subcontrol-position: top right;
+                width: 30px; border-left: 1px solid {BORDER};
+                border-top-right-radius: 7px; border-bottom-right-radius: 7px;
+                background: transparent; }}
+QComboBox::drop-down:hover {{ background: #292D34; }}
+QComboBox::down-arrow {{ image: url("{CHEVRON_DOWN}"); width: 10px; height: 10px; }}
+QComboBox::down-arrow:on {{ image: url("{CHEVRON_UP}"); }}
+QSpinBox::up-button, QDoubleSpinBox::up-button {{
+                subcontrol-origin: border; subcontrol-position: top right;
+                width: 30px; height: 18px; border-left: 1px solid {BORDER};
+                border-bottom: 1px solid {BORDER}; border-top-right-radius: 7px;
+                background: transparent; }}
+QSpinBox::down-button, QDoubleSpinBox::down-button {{
+                subcontrol-origin: border; subcontrol-position: bottom right;
+                width: 30px; height: 18px; border-left: 1px solid {BORDER};
+                border-bottom-right-radius: 7px; background: transparent; }}
+QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover,
+QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover {{ background: #292D34; }}
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{
+                image: url("{CHEVRON_UP}"); width: 10px; height: 10px; }}
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{
+                image: url("{CHEVRON_DOWN}"); width: 10px; height: 10px; }}
+QCheckBox {{ spacing: 10px; }}
+QCheckBox:disabled {{ color: {TEXT_MUTED}; }}
+QCheckBox::indicator {{ width: 16px; height: 16px; border: 1px solid {BORDER};
+                        border-radius: 4px; background: {VIEWFINDER}; }}
+QCheckBox::indicator:hover {{ border-color: #3A3F47; }}
+QCheckBox::indicator:checked {{ background: {COLOR_BLUE}; border-color: {COLOR_BLUE};
+                               image: url("{CHECK_ICON}"); }}
+QCheckBox::indicator:checked:hover {{ background: #2059D6; border-color: #2059D6; }}
+QCheckBox::indicator:disabled {{ background: {SURFACE}; border-color: {BORDER}; }}
+QCheckBox::indicator:checked:disabled {{ background: {BORDER}; border-color: {BORDER}; }}
 QStatusBar {{ background: {SURFACE}; color: {TEXT_MUTED}; border-top: 1px solid {BORDER}; }}
 QScrollBar:vertical {{ background: {SURFACE}; width: 8px; }}
 QScrollBar::handle:vertical {{ background: #444951; border-radius: 4px; min-height: 24px; }}
