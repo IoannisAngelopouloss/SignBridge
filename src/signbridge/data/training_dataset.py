@@ -77,6 +77,8 @@ def _hand_to_dict(hand: HandData) -> dict[str, Any]:
 
 
 def _hand_from_dict(data: dict[str, Any]) -> HandData:
+    if not isinstance(data, dict):
+        raise ValueError("hand data must be an object")
     handedness = _non_empty_text(data.get("handedness"), "handedness")
     if handedness not in VALID_HANDEDNESS:
         raise ValueError(f"unsupported handedness: {handedness}")
@@ -117,6 +119,7 @@ class LabeledPose:
     frame_number: int
     source: str
     hands: tuple[HandData, ...]
+    aspect_ratio: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -127,10 +130,13 @@ class LabeledPose:
             "frame_number": self.frame_number,
             "source": self.source,
             "hands": [_hand_to_dict(hand) for hand in self.hands],
+            **({"aspect_ratio": self.aspect_ratio} if self.aspect_ratio is not None else {}),
         }
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "LabeledPose":
+        if not isinstance(data, dict):
+            raise ValueError("sample data must be an object")
         sample_id = _non_empty_text(data.get("sample_id"), "sample_id")
         label = _non_empty_text(data.get("label"), "label")
         if normalize_training_label(label) != label:
@@ -145,6 +151,11 @@ class LabeledPose:
         if not isinstance(hands_data, list) or not 1 <= len(hands_data) <= 2:
             raise ValueError("a sample must contain one or two hands")
         hands = tuple(_hand_from_dict(hand) for hand in hands_data)
+        aspect_ratio = None
+        if "aspect_ratio" in data:
+            aspect_ratio = _finite_number(data["aspect_ratio"], "aspect_ratio")
+            if aspect_ratio <= 0:
+                raise ValueError("aspect_ratio must be positive")
         return cls(
             sample_id=sample_id,
             label=label,
@@ -153,6 +164,7 @@ class LabeledPose:
             frame_number=frame_number,
             source=source,
             hands=hands,
+            aspect_ratio=aspect_ratio,
         )
 
 
@@ -273,6 +285,7 @@ class TrainingDatasetStore:
             frame_number=frame_number,
             source=source,
             hands=frame.hands,
+            aspect_ratio=frame.aspect_ratio,
         )
         candidate = TrainingDataset(
             created_at=self._dataset.created_at,

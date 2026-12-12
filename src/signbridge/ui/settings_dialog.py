@@ -113,10 +113,9 @@ class SettingsDialog(QDialog):
         heading.addWidget(title)
         heading.addWidget(subtitle)
 
-        buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        save = buttons.button(QDialogButtonBox.StandardButton.Ok)
-        save.setText("Save settings")
+        buttons = QDialogButtonBox()
+        save = buttons.addButton("Save settings", QDialogButtonBox.ButtonRole.AcceptRole)
+        buttons.addButton("Cancel", QDialogButtonBox.ButtonRole.RejectRole)
         save.setObjectName("primary")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)

@@ -36,6 +36,7 @@ class FrameData:
     timestamp: float  # Unix time (seconds) when the frame was processed
     frame_number: int  # 1-based counter since the camera was started
     hands: tuple[HandData, ...]
+    aspect_ratio: float | None = None
 
     def hand(self, handedness: str) -> HandData | None:
         """Return the first hand with the given label, if any."""

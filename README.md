@@ -13,9 +13,9 @@ in the other.
 > **Current release: v0.1.0 --- Stage 1.** SignBridge currently tracks
 > hands through a webcam, or through a shared screen or window, visualises
 > their 21 landmarks in real time, records landmark sessions, and collects
-> labeled current-pose samples in Train Mode for future machine-learning
-> work. **It does not train a model, recognise signs, or translate sign
-> language yet.**
+> labeled current-pose samples in Train Mode. Track Mode can match live
+> hand poses against these examples and show the recognized label in the
+> preview. **It does not train a separate model or translate sign language.**
 
 ------------------------------------------------------------------------
 
@@ -285,6 +285,11 @@ the current checkout and are included in that local verification step.
     Greek letter or enter a custom label. Cancelling the label dialog
     discards the capture.
 8.  Export the Track session or the labeled Train dataset as JSON or CSV.
+9.  Switch to **Track Mode** to match live poses against the saved Train
+    dataset. To use a different dataset, select **Import training data**
+    and open a Train JSON export. The detected label appears on the camera
+    or screen preview and disappears when no pose matches. Importing uses
+    the file for the current session without changing the saved Train dataset.
 
 The application releases the webcam and stops screen capture when capture is
 stopped or the window closes. If there is unexported recording data, the
@@ -307,7 +312,7 @@ JSON and CSV formats.
     and label on every row.
 
 Train Mode stores only the current one- or two-hand landmarks. It never
-stores raw images or video, and this phase does not train or load a model.
+stores raw images or video, and does not train a separate recognition model.
 The working dataset is saved locally after every accepted label at:
 
 ``` text
@@ -341,8 +346,11 @@ raw video is included.
 
 Current limitations include:
 
--   **No sign recognition yet:** landmark detection is not the same as
-    recognising a sign.
+-   **Static pose matching only:** recognition compares individual frames
+    with saved examples. It does not recognize signs that depend on motion.
+    Save several examples per letter to cover natural variations.
+    Older training exports lack the capture aspect ratio and may match
+    less reliably on sources with a different aspect ratio.
 -   **No translation yet:** the current release does not translate GSL
     into Greek sentences.
 -   **Hands only:** hand landmarks cannot represent all grammatical

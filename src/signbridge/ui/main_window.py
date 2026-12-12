@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from pathlib import Path
 
@@ -21,7 +22,7 @@ from signbridge.core.constants import APP_NAME, APP_VERSION
 from signbridge.data.exporter import export_csv, export_json
 from signbridge.data.recorder import Recorder
 from signbridge.data.schemas import SessionMetadata
-from signbridge.data.training_dataset import TrainingDatasetStore
+from signbridge.data.training_dataset import TrainingDataset, TrainingDatasetStore
 from signbridge.data.training_exporter import export_training_csv, export_training_json
 from signbridge.ui.camera_widget import CameraWidget
 from signbridge.ui.capture_dialog import CapturePickerDialog
@@ -36,6 +37,7 @@ from signbridge.ui.train_panel import TrainPanel
 from signbridge.utils.logger import get_logger
 from signbridge.vision.hand_tracker import model_missing_message
 from signbridge.vision.landmarks import FrameData
+from signbridge.vision.pose_matcher import PoseMatcher
 
 log = get_logger(__name__)
 
@@ -69,6 +71,7 @@ class MainWindow(QMainWindow):
         self.config = config or AppConfig.load()
         self.recorder = Recorder(self.config.max_recording_frames, self.config.record_empty_frames)
         self.training_store = training_store or TrainingDatasetStore()
+        self._imported_matcher: PoseMatcher | None = None
         self._worker: CameraWorker | None = None
         self._capture_live = False
         self._capture_size: tuple[int, int] | None = None
@@ -76,6 +79,7 @@ class MainWindow(QMainWindow):
         self._unsaved = False
         self._hands_seen = False
         self._latest_frame: FrameData | None = None
+        self._preview_frame: FrameData | None = None
         self.mode_selector = ModeSelector()
 
         self.setWindowTitle(f"{APP_NAME} {APP_VERSION}")
@@ -129,6 +133,8 @@ class MainWindow(QMainWindow):
 
         self.status_panel = StatusPanel()
         self.recording_panel = RecordingPanel()
+        self.import_training_btn = QPushButton("Import training data")
+        self.import_training_btn.clicked.connect(self.import_training_dataset)
         self.train_panel = TrainPanel()
         self.landmark_panel = LandmarkPanel()
         side = QWidget()
@@ -137,6 +143,7 @@ class MainWindow(QMainWindow):
         side_layout.setContentsMargins(0, 20, 24, 20)
         side_layout.setSpacing(12)
         side_layout.addWidget(self.status_panel)
+        side_layout.addWidget(self.import_training_btn)
         side_layout.addWidget(self.recording_panel)
         side_layout.addWidget(self.train_panel)
         side_layout.addWidget(self.landmark_panel, 1)
@@ -236,6 +243,7 @@ class MainWindow(QMainWindow):
         self._refresh_buttons()
 
     def _on_mode_changed(self, mode: str) -> None:
+        self.import_training_btn.setVisible(mode == "track")
         if mode == "train":
             if self.recorder.is_recording:
                 self.stop_recording()
@@ -248,6 +256,7 @@ class MainWindow(QMainWindow):
             self.train_panel.setVisible(False)
             self.workspace_title.setText("Hand tracking")
             self.workspace_subtitle.setText("Capture and inspect 21 landmarks per hand")
+        self._update_pose_label()
         self._refresh_buttons()
 
     def toggle_capture(self) -> None:
@@ -303,6 +312,7 @@ class MainWindow(QMainWindow):
     def stop_camera(self) -> None:
         """Stop capture (and any recording, keeping recorded data)."""
         self._capture_live = False
+        self.camera_widget.set_pose_label(None)
         self._refresh_train_capture_state()
         if self.recorder.is_recording:
             self.stop_recording()
@@ -326,6 +336,7 @@ class MainWindow(QMainWindow):
         self._capture_live = False
         self._capture_size = None
         self._latest_frame = None
+        self._preview_frame = None
         self.camera_widget.set_camera_active(False)
         self.status_panel.reset()
         self.landmark_panel.reset()
@@ -349,6 +360,7 @@ class MainWindow(QMainWindow):
         if self._worker is not None and self._worker.isInterruptionRequested():
             return
         self._capture_live = False
+        self.camera_widget.set_pose_label(None)
         self._refresh_train_capture_state()
         if self.recorder.is_recording:
             self.stop_recording()
@@ -363,6 +375,7 @@ class MainWindow(QMainWindow):
         if self._worker is not None and self._worker.isInterruptionRequested():
             return
         self._capture_live = False
+        self.camera_widget.set_pose_label(None)
         self._refresh_train_capture_state()
         name = self._source_name()
         log.error("%s error: %s", name, message)
@@ -388,8 +401,11 @@ class MainWindow(QMainWindow):
         if getattr(self, "_close_after_stop", False):
             self.close()
 
-    def _on_frame(self, image: QImage) -> None:
+    def _on_frame(self, image: QImage, frame: FrameData) -> None:
+        self._preview_frame = frame
         self.camera_widget.set_frame(image)
+        self.camera_widget.set_hands_detected(bool(frame.hands))
+        self._update_pose_label()
         if self._worker is not None:
             self._worker.frame_consumed()
 
@@ -404,12 +420,40 @@ class MainWindow(QMainWindow):
         self._refresh_train_capture_state()
         self.landmark_panel.update_frame(frame)
         seen = bool(frame.hands)
-        self.camera_widget.set_hands_detected(seen)
         if seen or self._hands_seen:
             count = len(frame.hands)
             summary = "1 hand" if count == 1 else f"{count} hands" if count else "no hands"
             _set_pill(self.detection_pill, f"Detection: {summary}", "ok" if seen else "active")
         self._hands_seen = seen
+
+    def _update_pose_label(self) -> None:
+        frame = self._preview_frame
+        label = None
+        if self._capture_live and frame is not None and self.mode_selector.current_data() == "track":
+            matcher = self._imported_matcher or self._working_matcher
+            label = matcher.match(frame.hands, frame.aspect_ratio)
+        self.camera_widget.set_pose_label(label)
+
+    def import_training_dataset(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Import training data", str(DEFAULT_EXPORT_DIR), "Train datasets (*.json)")
+        if not path:
+            return
+        try:
+            dataset = TrainingDataset.from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
+            if not dataset.samples:
+                raise ValueError("The dataset contains no labeled poses")
+            matcher = PoseMatcher(dataset)
+            if not matcher.has_usable_poses:
+                raise ValueError("The dataset contains no usable hand poses")
+        except (OSError, ValueError, OverflowError, RecursionError) as exc:
+            QMessageBox.warning(self, "Import failed", f"Could not load the training data:\n{exc}")
+            return
+        self._imported_matcher = matcher
+        self._update_pose_label()
+        self.import_training_btn.setToolTip(f"Using {Path(path).name} for this session")
+        self.statusBar().showMessage(
+            f"Imported {dataset.sample_count} training samples from {Path(path).name}")
 
     def _capture_training_pose(self) -> None:
         frame = self._latest_frame
@@ -442,6 +486,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Saved {label} training sample")
 
     def _refresh_dataset_summary(self) -> None:
+        self._working_matcher = PoseMatcher(self.training_store.dataset)
         self.train_panel.set_dataset_summary(
             self.training_store.class_counts, self.training_store.sample_count)
         self.train_panel.set_export_enabled(self.training_store.sample_count > 0)

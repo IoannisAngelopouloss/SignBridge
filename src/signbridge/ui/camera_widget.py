@@ -28,6 +28,7 @@ class CameraWidget(QWidget):
         self._image: QImage | None = None
         self._camera_on = False
         self._hands_detected = False
+        self._pose_label: str | None = None
         self._source_name = "Camera"
         self.setAccessibleName("Camera preview")
         self.setMinimumSize(416, 300)
@@ -38,6 +39,7 @@ class CameraWidget(QWidget):
         if not active:
             self._image = None
             self._hands_detected = False
+            self._pose_label = None
         self.update()
 
     def set_source_name(self, name: str) -> None:
@@ -53,6 +55,11 @@ class CameraWidget(QWidget):
     def set_frame(self, image: QImage) -> None:
         self._image = image
         self.update()
+
+    def set_pose_label(self, label: str | None) -> None:
+        if label != self._pose_label:
+            self._pose_label = label
+            self.update()
 
     def paintEvent(self, _event) -> None:  # noqa: N802 - Qt API
         p = QPainter(self)
@@ -76,14 +83,19 @@ class CameraWidget(QWidget):
         target.moveCenter(self.rect().center())
         p.drawImage(target, self._image)
 
-        if not self._hands_detected:
-            msg = "No hands detected"
+        if self._pose_label or not self._hands_detected:
             font = QFont(self.font())
-            font.setPixelSize(13)
+            font.setPixelSize(24 if self._pose_label else 13)
             p.setFont(font)
-            badge = QRect(0, 0, p.fontMetrics().horizontalAdvance(msg) + 24, 32)
+            msg = p.fontMetrics().elidedText(
+                self._pose_label or "No hands detected", Qt.TextElideMode.ElideRight,
+                max(0, target.width() - 48))
+            badge = QRect(0, 0, p.fontMetrics().horizontalAdvance(msg) + 24,
+                          44 if self._pose_label else 32)
+            if target.height() < badge.height() or target.width() < 48:
+                return
             badge.moveCenter(target.center())
-            badge.moveBottom(target.bottom() - 16)
+            badge.moveBottom(target.bottom() - min(16, target.height() - badge.height()))
             p.setPen(Qt.PenStyle.NoPen)
             background = QColor(VIEWFINDER)
             background.setAlpha(220)

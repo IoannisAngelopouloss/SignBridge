@@ -38,7 +38,7 @@ class CameraWorker(QThread):
     """Runs the capture/detection loop until interrupted.
 
     Signals (all delivered to the GUI thread):
-        frame_ready(QImage): annotated frame, *throttled*: a new image is sent
+        frame_ready(QImage, FrameData): annotated frame and its landmarks, *throttled*: a new image is sent
             only after the GUI calls :meth:`frame_consumed`, so a slow GUI
             drops display frames instead of building up a queue.
         result_ready(FrameData): landmarks for *every* processed frame (small,
@@ -49,7 +49,7 @@ class CameraWorker(QThread):
         source_ended(): the shared screen or window closed; the thread then exits.
     """
 
-    frame_ready = Signal(QImage)
+    frame_ready = Signal(QImage, object)
     result_ready = Signal(object)
     stats_ready = Signal(float, int, int)
     camera_started = Signal(int, int)
@@ -146,13 +146,14 @@ class CameraWorker(QThread):
             timestamp_ms = int((time.monotonic() - start) * 1000)
             hands = tracker.detect(frame, timestamp_ms)  # raw, unmirrored frame
             frame_number += 1
-            self.result_ready.emit(FrameData(time.time(), frame_number, hands))
+            result = FrameData(time.time(), frame_number, hands, frame.shape[1] / frame.shape[0])
+            self.result_ready.emit(result)
 
             if self._ui_ready.is_set():
                 self._ui_ready.clear()
                 display = cv2.flip(frame, 1) if self.mirror_display else frame
                 draw_hands(display, hands, mirror=self.mirror_display)
-                self.frame_ready.emit(self._to_qimage(display))
+                self.frame_ready.emit(self._to_qimage(display), result)
 
             window_frames += 1
             now = time.monotonic()
