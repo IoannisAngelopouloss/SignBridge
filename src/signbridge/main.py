@@ -12,6 +12,9 @@ import cv2  # noqa: F401  (imported first so we can undo its Qt plugin override 
 # GUI, so drop the override before Qt starts.
 os.environ.pop("QT_QPA_PLATFORM_PLUGIN_PATH", None)
 
+if sys.platform == "linux":
+    os.environ.setdefault("CPUPROFILE_FREQUENCY", "0")
+
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from signbridge.core.config import AppConfig  # noqa: E402
