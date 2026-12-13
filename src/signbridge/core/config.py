@@ -9,12 +9,15 @@ from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Any
 
+from signbridge.core.constants import MAX_FACES
 from signbridge.utils.logger import get_logger
 
 log = get_logger(__name__)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_MODEL_PATH = PROJECT_ROOT / "assets" / "models" / "hand_landmarker.task"
+POSE_MODEL_NAME = "pose_landmarker_lite.task"
+FACE_MODEL_NAME = "face_landmarker.task"
 IS_PACKAGED = getattr(sys, "frozen", False)
 
 
@@ -56,18 +59,34 @@ class AppConfig:
     max_recording_frames: int = 18_000
     record_empty_frames: bool = True
 
-    @property
-    def model_path(self) -> Path:
-        """Location of the hand landmarker model (override: SIGNBRIDGE_MODEL_PATH)."""
-        override = os.environ.get("SIGNBRIDGE_MODEL_PATH")
+    max_faces: int = 1
+    min_pose_detection_confidence: float = 0.5
+    min_face_detection_confidence: float = 0.5
+
+    @staticmethod
+    def _model_path(filename: str, override_key: str) -> Path:
+        override = os.environ.get(override_key)
         if override:
             return Path(override)
         if IS_PACKAGED:
-            bundled_model = Path(sys._MEIPASS) / "assets" / "models" / DEFAULT_MODEL_PATH.name
-            if bundled_model.is_file():
-                return bundled_model
-            return user_data_dir() / "models" / DEFAULT_MODEL_PATH.name
-        return DEFAULT_MODEL_PATH
+            bundled = Path(sys._MEIPASS) / "assets" / "models" / filename
+            if bundled.is_file():
+                return bundled
+            return user_data_dir() / "models" / filename
+        return DEFAULT_MODEL_PATH.with_name(filename)
+
+    @property
+    def pose_model_path(self) -> Path:
+        return self._model_path(POSE_MODEL_NAME, "SIGNBRIDGE_POSE_MODEL_PATH")
+
+    @property
+    def face_model_path(self) -> Path:
+        return self._model_path(FACE_MODEL_NAME, "SIGNBRIDGE_FACE_MODEL_PATH")
+
+    @property
+    def model_path(self) -> Path:
+        """Location of the hand landmarker model (override: SIGNBRIDGE_MODEL_PATH)."""
+        return self._model_path(DEFAULT_MODEL_PATH.name, "SIGNBRIDGE_MODEL_PATH")
 
     @property
     def can_download_model(self) -> bool:
@@ -80,8 +99,11 @@ class AppConfig:
             raise ValueError("camera_index must be >= 0")
         if not 1 <= self.max_hands <= 2:
             raise ValueError("max_hands must be 1 or 2")
+        if type(self.max_faces) is not int or not 1 <= self.max_faces <= MAX_FACES:
+            raise ValueError(f"max_faces must be between 1 and {MAX_FACES}")
         for name in ("min_detection_confidence", "min_presence_confidence",
-                     "min_tracking_confidence"):
+                     "min_tracking_confidence", "min_pose_detection_confidence",
+                     "min_face_detection_confidence"):
             if not 0.0 <= getattr(self, name) <= 1.0:
                 raise ValueError(f"{name} must be between 0.0 and 1.0")
         if self.frame_width < 160 or self.frame_height < 120:

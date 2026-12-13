@@ -138,7 +138,7 @@ class CameraWidget(QWidget):
         self._draw_caption(p, QRectF(area.x(), caption_top, area.width(), 28),
                            f"{self._source_name} is off", 20, TEXT)
         self._draw_caption(p, QRectF(area.x(), caption_top + 28, area.width(), 20),
-                           f"Start {self._source_name.lower()} to see live hand landmarks", 13, TEXT_MUTED)
+                           f"Start {self._source_name.lower()} to see live landmarks", 13, TEXT_MUTED)
 
     def _draw_caption(self, p: QPainter, area: QRectF, text: str, size: int, color: str) -> None:
         font = QFont(self.font())

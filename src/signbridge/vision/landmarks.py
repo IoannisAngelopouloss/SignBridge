@@ -1,8 +1,6 @@
 """Immutable, Qt-free data types describing detection results.
 
 These are the single contract between the vision, camera, data and UI layers.
-Future stages add sibling types (``PoseData``, ``FaceData``) to ``FrameData``
-without changing the existing fields.
 """
 
 from __future__ import annotations
@@ -13,7 +11,7 @@ from typing import NamedTuple
 
 class Landmark(NamedTuple):
     """One normalised landmark. x/y in [0, 1] of the camera frame; z is depth
-    relative to the wrist (smaller = closer to the camera)."""
+    relative to the model’s origin (smaller = closer to the camera)."""
 
     x: float
     y: float
@@ -29,6 +27,38 @@ class HandData:
     landmarks: tuple[Landmark, ...]
 
 
+class PoseLandmark(NamedTuple):
+    """XYZ plus the landmark-level scores, when MediaPipe provides them."""
+
+    x: float
+    y: float
+    z: float
+    visibility: float | None = None
+    presence: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PoseData:
+    """One body, with optional world coordinates in meters."""
+
+    landmarks: tuple[PoseLandmark, ...]
+    world_landmarks: tuple[PoseLandmark, ...] = ()
+
+
+class Blendshape(NamedTuple):
+    name: str
+    score: float
+
+
+@dataclass(frozen=True, slots=True)
+class FaceData:
+    """One face; optional scores and matrix refer to this face only."""
+
+    landmarks: tuple[Landmark, ...]
+    blendshapes: tuple[Blendshape, ...] = ()
+    transformation_matrix: tuple[tuple[float, ...], ...] | None = None
+
+
 @dataclass(frozen=True, slots=True)
 class FrameData:
     """Everything detected in one camera frame."""
@@ -37,6 +67,12 @@ class FrameData:
     frame_number: int  # 1-based counter since the camera was started
     hands: tuple[HandData, ...]
     aspect_ratio: float | None = None
+    pose: PoseData | None = None
+    faces: tuple[FaceData, ...] = ()
+
+    @property
+    def has_extended_landmarks(self) -> bool:
+        return self.pose is not None or bool(self.faces)
 
     def hand(self, handedness: str) -> HandData | None:
         """Return the first hand with the given label, if any."""

@@ -1,19 +1,20 @@
-"""Export data format (schema version 1.0) and conversion helpers.
-
-The format is designed to grow: new modalities (pose, face) become extra keys
-on each frame / extra ``modality`` values in the CSV, and dataset information
-lives in ``metadata.dataset``. Existing readers keep working.
-"""
+"""Versioned landmark export fields and conversion helpers."""
 
 from __future__ import annotations
 
+import math
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Iterator
 
-from signbridge.core.constants import APP_NAME, APP_VERSION, LANDMARK_NAMES, SCHEMA_VERSION
-from signbridge.vision.landmarks import FrameData, HandData
+from signbridge.core.constants import (
+    APP_NAME, APP_VERSION, FACE_LANDMARK_NAMES, LANDMARK_NAMES, POSE_LANDMARK_NAMES,
+    SCHEMA_VERSION,
+)
+from signbridge.vision.landmarks import (
+    Blendshape, FaceData, FrameData, HandData, Landmark, PoseData, PoseLandmark,
+)
 
 COORD_DECIMALS = 6
 
@@ -21,6 +22,8 @@ CSV_COLUMNS: tuple[str, ...] = (
     "timestamp", "frame_number", "modality", "hand_index", "handedness",
     "confidence", "landmark_index", "landmark_name", "x", "y", "z",
 )
+
+EXTENDED_CSV_FIELDS = ("entity_index", "visibility", "presence", "value")
 
 
 def _default_dataset_block() -> dict[str, Any]:
@@ -79,23 +82,167 @@ def hand_to_dict(hand: HandData) -> dict[str, Any]:
     }
 
 
+def _round(value: float | None) -> float | None:
+    return round(value, COORD_DECIMALS) if value is not None else None
+
+
+def _point_dict(index: int, name: str, point: Landmark | PoseLandmark) -> dict[str, Any]:
+    result = {"index": index, "name": name, "x": _round(point.x),
+              "y": _round(point.y), "z": _round(point.z)}
+    if isinstance(point, PoseLandmark):
+        result.update(visibility=_round(point.visibility), presence=_round(point.presence))
+    return result
+
+
+def _point_list(points, names) -> list[dict[str, Any]]:
+    return [_point_dict(i, names[i], point) for i, point in enumerate(points)]
+
+
+def extended_to_dict(pose: PoseData | None, faces: tuple[FaceData, ...]) -> dict[str, Any]:
+    """Serialize optional modalities, omitting those absent in this frame."""
+    data: dict[str, Any] = {}
+    if pose is not None:
+        data["pose"] = {
+            "landmarks": _point_list(pose.landmarks, POSE_LANDMARK_NAMES),
+            "world_landmarks": _point_list(pose.world_landmarks, POSE_LANDMARK_NAMES),
+        }
+    if faces:
+        data["faces"] = [
+            {
+                "landmarks": _point_list(face.landmarks, FACE_LANDMARK_NAMES),
+                "blendshapes": [{"name": blend.name, "score": _round(blend.score)}
+                                for blend in face.blendshapes],
+                "transformation_matrix": (
+                    [[_round(value) for value in row] for row in face.transformation_matrix]
+                    if face.transformation_matrix is not None else None
+                ),
+            }
+            for face in faces
+        ]
+    return data
+
+
+def finite_number(value: Any, field_name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{field_name} must be a number")
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError(f"{field_name} must be finite")
+    return number
+
+
+def _list(value: Any, field: str) -> list:
+    if not isinstance(value, list):
+        raise ValueError(f"{field} must be a list")
+    return value
+
+
+def _object(value: Any, field: str) -> dict:
+    if not isinstance(value, dict):
+        raise ValueError(f"{field} must be an object")
+    return value
+
+
+def _read_points(data: Any, names: tuple[str, ...], point_type):
+    points = _list(data, "landmarks")
+    if len(points) != len(names):
+        raise ValueError(f"expected {len(names)} landmarks")
+    result = []
+    for index, (point, name) in enumerate(zip(points, names)):
+        point = _object(point, "landmark")
+        if point.get("index") != index or point.get("name") != name:
+            raise ValueError("landmark indices and names must match the model order")
+        xyz = tuple(finite_number(point.get(axis), axis) for axis in ("x", "y", "z"))
+        if point_type is PoseLandmark:
+            scores = tuple(
+                finite_number(point[key], key) if point.get(key) is not None else None
+                for key in ("visibility", "presence")
+            )
+            result.append(PoseLandmark(*xyz, *scores))
+        else:
+            result.append(Landmark(*xyz))
+    return tuple(result)
+
+
+def extended_from_dict(data: dict[str, Any]) -> tuple[PoseData | None, tuple[FaceData, ...]]:
+    """Read optional modalities, including legacy frames with neither key."""
+    pose = None
+    if data.get("pose") is not None:
+        body = _object(data["pose"], "pose")
+        world = _list(body.get("world_landmarks", []), "world_landmarks")
+        pose = PoseData(
+            _read_points(body.get("landmarks"), POSE_LANDMARK_NAMES, PoseLandmark),
+            _read_points(world, POSE_LANDMARK_NAMES, PoseLandmark) if world else (),
+        )
+    faces = []
+    for face in _list(data.get("faces", []), "faces"):
+        face = _object(face, "face")
+        blends = []
+        for blend in _list(face.get("blendshapes", []), "blendshapes"):
+            blend = _object(blend, "blendshape")
+            name = blend.get("name")
+            if not isinstance(name, str) or not name:
+                raise ValueError("blendshape name must be non-empty text")
+            blends.append(Blendshape(name, finite_number(blend.get("score"), "blendshape score")))
+        matrix = face.get("transformation_matrix")
+        if matrix is not None:
+            rows = _list(matrix, "transformation_matrix")
+            if len(rows) != 4 or any(len(_list(row, "matrix row")) != 4 for row in rows):
+                raise ValueError("face transformation matrix must have 4 rows and 4 columns")
+            matrix = tuple(tuple(finite_number(value, "matrix value") for value in row)
+                           for row in rows)
+        faces.append(FaceData(
+            _read_points(face.get("landmarks"), FACE_LANDMARK_NAMES, Landmark),
+            tuple(blends), matrix,
+        ))
+    return pose, tuple(faces)
+
+
 def frame_to_dict(frame: FrameData) -> dict[str, Any]:
-    """Serialise one frame (matches the project's documented JSON example)."""
+    """Serialise one frame, keeping the legacy hand fields intact."""
     return {
         "timestamp": round(frame.timestamp, 6),
         "frame_number": frame.frame_number,
         "hands": [hand_to_dict(h) for h in frame.hands],
+        **extended_to_dict(frame.pose, frame.faces),
     }
 
 
-def frame_to_csv_rows(frame: FrameData) -> Iterator[list[Any]]:
-    """Yield one flat CSV row per landmark, ordered as ``CSV_COLUMNS``."""
+def frame_to_csv_rows(frame: FrameData, *, extended: bool | None = None) -> Iterator[list[Any]]:
+    """Yield legacy hand rows or extended rows for all recorded values."""
+    extended = frame.has_extended_landmarks if extended is None else extended
+    prefix = [round(frame.timestamp, 6), frame.frame_number]
     for hand_index, hand in enumerate(frame.hands):
         for i, lm in enumerate(hand.landmarks):
-            yield [
-                round(frame.timestamp, 6), frame.frame_number, "hand", hand_index,
-                hand.handedness, round(hand.confidence, COORD_DECIMALS),
-                i, LANDMARK_NAMES[i],
-                round(lm.x, COORD_DECIMALS), round(lm.y, COORD_DECIMALS),
-                round(lm.z, COORD_DECIMALS),
+            yield prefix + [
+                "hand", hand_index, hand.handedness, _round(hand.confidence),
+                i, LANDMARK_NAMES[i], _round(lm.x), _round(lm.y), _round(lm.z),
+            ] + ([hand_index, None, None, None] if extended else [])
+
+    if not extended:
+        return
+
+    def point_rows(modality, entity, points, names):
+        for i, lm in enumerate(points):
+            yield prefix + [
+                modality, None, None, None, i, names[i], _round(lm.x), _round(lm.y), _round(lm.z),
+                entity, _round(getattr(lm, "visibility", None)),
+                _round(getattr(lm, "presence", None)), None,
             ]
+
+    if frame.pose is not None:
+        yield from point_rows("pose", 0, frame.pose.landmarks, POSE_LANDMARK_NAMES)
+        yield from point_rows("pose_world", 0, frame.pose.world_landmarks, POSE_LANDMARK_NAMES)
+    for face_index, face in enumerate(frame.faces):
+        yield from point_rows("face", face_index, face.landmarks, FACE_LANDMARK_NAMES)
+        for i, blend in enumerate(face.blendshapes):
+            yield prefix + [
+                "face_blendshape", None, None, None, i, blend.name, None, None, None,
+                face_index, None, None, _round(blend.score),
+            ]
+        for row, values in enumerate(face.transformation_matrix or ()):
+            for col, value in enumerate(values):
+                yield prefix + [
+                    "face_transform", None, None, None, row * 4 + col, f"MATRIX_{row}_{col}",
+                    None, None, None, face_index, None, None, _round(value),
+                ]

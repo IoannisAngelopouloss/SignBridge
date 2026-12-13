@@ -10,12 +10,10 @@ communication in online meetings: speech-to-text and sign-language
 output in one direction, and sign recognition with text or speech output
 in the other.
 
-> **Current release: v0.1.0 --- Stage 1.** SignBridge currently tracks
-> hands through a webcam, or through a shared screen or window, visualises
-> their 21 landmarks in real time, records landmark sessions, and collects
-> labeled current-pose samples in Train Mode. Track Mode can match live
-> hand poses against these examples and show the recognized label in the
-> preview. **It does not train a separate model or translate sign language.**
+> SignBridge tracks hands, one body, and faces through a webcam or a shared
+> screen or window. It overlays landmarks in real time, records sessions, and
+> collects labeled samples in Train Mode. Track Mode can match static hand poses
+> against those examples and show the label in the preview.
 
 ------------------------------------------------------------------------
 
@@ -24,10 +22,10 @@ in the other.
 -   **Platform:** Native desktop application
 -   **Language:** Python
 -   **Interface:** PySide6
--   **Computer vision:** OpenCV and MediaPipe Hand Landmarker
+-   **Computer vision:** OpenCV and MediaPipe Tasks
 -   **Data:** JSON and CSV landmark exports
--   **Execution:** Local and offline after the hand model is downloaded
--   **Current focus:** Reliable hand tracking and dataset foundations
+-   **Execution:** Local and offline after the model files are installed
+-   **Current focus:** Hand, body and face tracking and dataset collection
 
 ## Current features
 
@@ -35,24 +33,24 @@ in the other.
 -   Screen and window capture on Windows, macOS and Linux through Qt
     Multimedia. SignBridge lists displays and open windows in its own
     picker; Linux Wayland uses the desktop portal's sharing dialog.
--   MediaPipe Hand Landmarker detection using the Tasks API in VIDEO
-    mode.
--   Visual hand-skeleton overlay with 21 landmarks per detected hand.
--   Live hand-detection status, confidence, FPS and camera-resolution
-    indicators.
--   Landmark table showing each point's index, name and normalised `x`,
-    `y` and `z` coordinates.
+-   MediaPipe Tasks VIDEO tracking: 21 landmarks per hand, 33 body
+    landmarks, and 478 landmarks per face. The face model also provides
+    expression scores and a transform matrix when available.
+-   Preview overlays show hand and body skeletons and facial contours.
+-   The inspector shows detection status, named coordinates, hand scores,
+    and per-point body visibility and presence. Select a face and page to view
+    coordinates, or select a blendshape to see its score.
 -   Recording of landmark data with timestamps.
 -   **Track and Train modes:** switch workspaces without interrupting live
-    camera capture or hand tracking.
+    capture or tracking.
 -   **Train Mode dataset collection:** capture the current one- or two-hand
-    pose, assign one of 24 uppercase Greek letters or a custom label, and
-    monitor per-label sample counts.
+    pose with any body and face data from the same frame. Assign one of
+    24 uppercase Greek letters or a custom label and monitor per-label counts.
 -   Persistent local working dataset, saved after every accepted label.
 -   JSON and CSV export for both landmark recordings and labeled training
     datasets.
 -   Background camera processing so the interface remains responsive.
--   Camera and tracking settings, including camera index, maximum hands,
+-   Camera and tracking settings, including camera index, maximum hands and faces,
     confidence thresholds, resolution and mirrored preview.
 -   Local-first processing: raw webcam and screen video is not recorded
     or stored by the application.
@@ -71,7 +69,7 @@ skeleton. 2. Landmark panel showing the 21 points for a detected hand.
   Component              Technology                  Purpose
   ---------------------- --------------------------- ------------------------------------
   Desktop UI             PySide6                     Native application interface
-  Hand tracking          MediaPipe Hand Landmarker   Detects hand landmarks
+  Landmark tracking      MediaPipe Tasks             Detects hands, body and face
   Camera and drawing     OpenCV                      Webcam frames and skeleton overlay
   Screen capture         Qt Multimedia               Display and window frames, with an
                                                      in-app picker (system portal on
@@ -96,8 +94,11 @@ src/signbridge/
 │   └── camera_worker.py    # Background processing thread
 ├── vision/
 │   ├── landmarks.py        # Immutable landmark and frame data models
-│   ├── hand_tracker.py     # MediaPipe Hand Landmarker integration
-│   └── drawing.py          # Hand skeleton visualisation
+│   ├── hand_tracker.py     # Hand Landmarker
+│   ├── pose_tracker.py     # Pose Landmarker
+│   ├── face_tracker.py     # Face Landmarker
+│   ├── video_tracker.py    # Shared MediaPipe image and timestamp handling
+│   └── drawing.py          # Preview overlays
 ├── data/
 │   ├── schemas.py          # Export schemas and session metadata
 │   ├── recorder.py         # In-memory landmark recording
@@ -161,7 +162,7 @@ For more detail, see [`docs/architecture.md`](docs/architecture.md).
     macOS with Screen Recording permission, or Linux with a supported Qt
     Multimedia backend. Linux Wayland also requires `xdg-desktop-portal`
     and PipeWire.
--   Internet access for the initial hand-model download.
+-   Internet access for the initial model downloads.
 
 ### 1. Clone the repository
 
@@ -195,15 +196,25 @@ python -m pip install --upgrade pip
 pip install -e ".[dev]"
 ```
 
-### 4. Download the hand model
+### 4. Download the tracking models
 
 ``` bash
 python scripts/setup_model.py
 ```
 
-The script downloads the MediaPipe Hand Landmarker model to
-`assets/models/`. This is the only required internet-dependent setup
-step; the application can then run locally.
+The script downloads and verifies these official MediaPipe Tasks bundles.
+Once installed, tracking runs offline.
+
+| Tracker | Default path | Optional path override |
+| --- | --- | --- |
+| Hand | `assets/models/hand_landmarker.task` | `SIGNBRIDGE_MODEL_PATH` |
+| Body | `assets/models/pose_landmarker_lite.task` | `SIGNBRIDGE_POSE_MODEL_PATH` |
+| Face | `assets/models/face_landmarker.task` | `SIGNBRIDGE_FACE_MODEL_PATH` |
+
+For a single model, use `python scripts/setup_model.py --model hand` (or
+`pose` or `face`). Use `--force` to replace an installed model. With just the
+hand model installed, hand tracking remains available and the inspector marks
+the missing models. Downloaded models are excluded from Git.
 
 ### 5. Launch SignBridge
 
@@ -235,36 +246,16 @@ Each successful push to `main` creates a separate prerelease under GitHub
   capturing a display fails. The app is not notarized, so Gatekeeper may block
   it.
 
-No Python or uv installation is required. The first time you select **Start
-camera**, SignBridge downloads the MediaPipe hand model to your user data
-folder. After that it can run offline. Recordings are exported outside the
-application bundle.
+No Python or uv installation is required. New releases bundle all three
+models and can start offline. Recordings are exported outside the application
+bundle.
 
 ## Running tests
 
-Run the automated test suite from the repository root:
-
-``` bash
-python -m pytest -v
-```
-
-**Previously reported baseline:** 32 tests passed in 1.85 seconds on
-Python 3.12.10 before the Train Mode dataset-collection changes.
-
-  Test area                     Passed
-  --------------------------- --------
-  Camera                             3
-  Constants & configuration         11
-  Data                               5
-  UI                                 3
-  UI workspace                       5
-  Vision                             5
-  **Total**                     **32**
-
-The real-model blank-frame test is skipped until the model has been
-downloaded. Test results can vary as the codebase changes; run the suite
-locally to verify the current checkout. The Train Mode tests are part of
-the current checkout and are included in that local verification step.
+From the repository root, run `python -m pytest -v`. The tests use mocked
+detections and synthetic frames for camera and UI coverage. With the models
+installed, also run `python -m signbridge --smoke-test` to start the UI and run
+all three real detectors on a blank frame without opening a camera.
 
 ## Using the application
 
@@ -275,10 +266,10 @@ the current checkout and are included in that local verification step.
 3.  With screen capture, choose a display or an open window in the Share
     dialog. Linux Wayland opens the system sharing dialog instead. On
     macOS, allow Screen Recording when prompted.
-4.  Position one or both hands in the camera view, or in the shared screen
-    content.
-5.  Inspect the live skeleton overlay, confidence indicators and
-    landmark table.
+4.  Position the signer in frame, or select shared content with the signer visible.
+5.  Inspect the live overlay and the **Left Hand**, **Right Hand**, **Body**,
+    and **Face** tabs. Settings lets you adjust the body and face detection
+    thresholds and track up to four faces. The default is one face.
 6.  In **Track Mode**, select **Start recording** to record a landmark
     session. The same button stops recording.
 7.  In **Train Mode**, select **Capture current pose**, then choose a
@@ -300,19 +291,18 @@ application asks before quitting.
 SignBridge exports landmark recordings and labeled training datasets in
 JSON and CSV formats.
 
--   **Track JSON** preserves session metadata, frame timestamps, frame
-    numbers, hand labels, confidence values and landmark coordinates. It
-    also preserves frames in which no hands were detected.
--   **Track CSV** uses a long format with one row per landmark, making it
-    convenient for data analysis and future machine-learning pipelines.
--   **Train JSON** preserves the canonical labeled dataset, including its
-    schema version, anonymous participant identifier, total and per-label
-    counts, timestamps, source, handedness, confidence and all landmarks.
--   **Train CSV** contains one row per landmark and repeats the sample ID
-    and label on every row.
+-   **Track JSON** preserves session metadata and timestamps, including
+    frames without detections. Frames can also contain body landmarks, optional
+    world coordinates, and face landmarks, blendshapes and transforms.
+-   **Train JSON** preserves labeled samples and their metadata. Train Mode
+    still requires at least one hand and stores any body and face data from
+    the same frame. Existing version 1.0 datasets can still be imported.
+-   **CSV** keeps the original headers for hand-only exports. When other
+    modalities are present, columns are appended and rows identify pose,
+    world pose, face, blendshape or transform values. JSON with body or face
+    data uses schema version 1.1.
 
-Train Mode stores only the current one- or two-hand landmarks. It never
-stores raw images or video, and does not train a separate recognition model.
+See the [export field reference](docs/architecture.md#data-formats) for details.
 The working dataset is saved locally after every accepted label at:
 
 ``` text
@@ -353,9 +343,11 @@ Current limitations include:
     less reliably on sources with a different aspect ratio.
 -   **No translation yet:** the current release does not translate GSL
     into Greek sentences.
--   **Hands only:** hand landmarks cannot represent all grammatical
-    information in sign languages, including facial expressions and body
-    or head movement.
+-   **Hands-only matching:** the application captures body and face signals,
+    but static pose matching still uses hand landmarks.
+-   **Detection scores:** MediaPipe Tasks does not expose a frame-level body
+    or face detection score. The thresholds in Settings control detection;
+    body visibility and presence are reported per landmark when available.
 -   **Environment sensitivity:** lighting, occlusion and overlapping
     hands can affect tracking.
 -   **Hardware dependence:** processing speed depends on the computer

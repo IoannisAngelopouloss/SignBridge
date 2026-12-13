@@ -9,7 +9,8 @@ venv/
 .idea/
 .vscode/
 .DS_Store
-docs/
+docs/*
+!docs/architecture.md
 AGENTS.md
 
 # Downloaded model assets (fetched by scripts/setup_model.py)

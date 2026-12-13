@@ -1,4 +1,4 @@
-"""Labeled hand-pose dataset types and persistent local storage."""
+"""Labeled sign dataset types and persistent local storage."""
 
 from __future__ import annotations
 
@@ -12,14 +12,15 @@ from pathlib import Path
 from typing import Any
 
 from signbridge.core.config import user_data_dir
-from signbridge.core.constants import APP_VERSION, LANDMARK_NAMES
+from signbridge.core.constants import APP_VERSION, LANDMARK_NAMES, MULTIMODAL_SCHEMA_VERSION, SCHEMA_VERSION
 from signbridge.data.atomic import atomic_text_file
+from signbridge.data.schemas import extended_from_dict, extended_to_dict, finite_number, hand_to_dict
 from signbridge.utils.logger import get_logger
-from signbridge.vision.landmarks import FrameData, HandData, Landmark
+from signbridge.vision.landmarks import FaceData, FrameData, HandData, Landmark, PoseData
 
 log = get_logger(__name__)
 
-TRAINING_SCHEMA_VERSION = "1.0"
+TRAINING_SCHEMA_VERSION = SCHEMA_VERSION
 TRAINING_DATASET_TYPE = "gsl_alphabet"
 COORDINATE_SEMANTICS = (
     "normalised [0,1], unmirrored source image; "
@@ -38,15 +39,6 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def _finite_number(value: Any, field_name: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ValueError(f"{field_name} must be a number")
-    number = float(value)
-    if not math.isfinite(number):
-        raise ValueError(f"{field_name} must be finite")
-    return number
-
-
 def _positive_frame_number(value: Any) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise ValueError("frame_number must be a positive integer")
@@ -59,30 +51,13 @@ def _non_empty_text(value: Any, field_name: str) -> str:
     return value
 
 
-def _hand_to_dict(hand: HandData) -> dict[str, Any]:
-    return {
-        "handedness": hand.handedness,
-        "confidence": round(hand.confidence, 6),
-        "landmarks": [
-            {
-                "index": index,
-                "name": LANDMARK_NAMES[index],
-                "x": round(landmark.x, 6),
-                "y": round(landmark.y, 6),
-                "z": round(landmark.z, 6),
-            }
-            for index, landmark in enumerate(hand.landmarks)
-        ],
-    }
-
-
 def _hand_from_dict(data: dict[str, Any]) -> HandData:
     if not isinstance(data, dict):
         raise ValueError("hand data must be an object")
     handedness = _non_empty_text(data.get("handedness"), "handedness")
     if handedness not in VALID_HANDEDNESS:
         raise ValueError(f"unsupported handedness: {handedness}")
-    confidence = _finite_number(data.get("confidence"), "confidence")
+    confidence = finite_number(data.get("confidence"), "confidence")
     if not 0.0 <= confidence <= 1.0:
         raise ValueError("confidence must be between 0 and 1")
     landmark_data = data.get("landmarks")
@@ -97,9 +72,9 @@ def _hand_from_dict(data: dict[str, Any]) -> HandData:
         if point.get("name") != LANDMARK_NAMES[expected_index]:
             raise ValueError("landmark names must match their indices")
         landmarks.append(Landmark(
-            _finite_number(point.get("x"), "landmark x"),
-            _finite_number(point.get("y"), "landmark y"),
-            _finite_number(point.get("z"), "landmark z"),
+            finite_number(point.get("x"), "landmark x"),
+            finite_number(point.get("y"), "landmark y"),
+            finite_number(point.get("z"), "landmark z"),
         ))
     return HandData(
         handedness=handedness,
@@ -120,6 +95,16 @@ class LabeledPose:
     source: str
     hands: tuple[HandData, ...]
     aspect_ratio: float | None = None
+    pose: PoseData | None = None
+    faces: tuple[FaceData, ...] = ()
+
+    @property
+    def has_extended_landmarks(self) -> bool:
+        return self.pose is not None or bool(self.faces)
+
+    def to_frame(self) -> FrameData:
+        return FrameData(self.timestamp, self.frame_number, self.hands,
+                         self.aspect_ratio, self.pose, self.faces)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -129,8 +114,10 @@ class LabeledPose:
             "timestamp": round(self.timestamp, 6),
             "frame_number": self.frame_number,
             "source": self.source,
-            "hands": [_hand_to_dict(hand) for hand in self.hands],
+            "hands": [hand_to_dict(hand) for hand in self.hands],
             **({"aspect_ratio": self.aspect_ratio} if self.aspect_ratio is not None else {}),
+            **({"schema_version": MULTIMODAL_SCHEMA_VERSION} if self.has_extended_landmarks else {}),
+            **extended_to_dict(self.pose, self.faces),
         }
 
     @classmethod
@@ -142,7 +129,7 @@ class LabeledPose:
         if normalize_training_label(label) != label:
             raise ValueError("label must already be trimmed and uppercase")
         captured_at = _non_empty_text(data.get("captured_at"), "captured_at")
-        timestamp = _finite_number(data.get("timestamp"), "timestamp")
+        timestamp = finite_number(data.get("timestamp"), "timestamp")
         frame_number = _positive_frame_number(data.get("frame_number"))
         source = _non_empty_text(data.get("source"), "source")
         if source not in VALID_SOURCES:
@@ -153,9 +140,14 @@ class LabeledPose:
         hands = tuple(_hand_from_dict(hand) for hand in hands_data)
         aspect_ratio = None
         if "aspect_ratio" in data:
-            aspect_ratio = _finite_number(data["aspect_ratio"], "aspect_ratio")
+            aspect_ratio = finite_number(data["aspect_ratio"], "aspect_ratio")
             if aspect_ratio <= 0:
                 raise ValueError("aspect_ratio must be positive")
+        if data.get("schema_version", TRAINING_SCHEMA_VERSION) not in (
+            TRAINING_SCHEMA_VERSION, MULTIMODAL_SCHEMA_VERSION,
+        ):
+            raise ValueError("unsupported training sample schema")
+        pose, faces = extended_from_dict(data)
         return cls(
             sample_id=sample_id,
             label=label,
@@ -165,6 +157,8 @@ class LabeledPose:
             source=source,
             hands=hands,
             aspect_ratio=aspect_ratio,
+            pose=pose,
+            faces=faces,
         )
 
 
@@ -186,9 +180,14 @@ class TrainingDataset:
     def class_counts(self) -> dict[str, int]:
         return dict(sorted(Counter(sample.label for sample in self.samples).items()))
 
+    @property
+    def has_extended_landmarks(self) -> bool:
+        return any(sample.has_extended_landmarks for sample in self.samples)
+
     def to_dict(self) -> dict[str, Any]:
         return {
-            "schema_version": TRAINING_SCHEMA_VERSION,
+            "schema_version": (MULTIMODAL_SCHEMA_VERSION if self.has_extended_landmarks
+                               else TRAINING_SCHEMA_VERSION),
             "metadata": {
                 "dataset_type": TRAINING_DATASET_TYPE,
                 "created_at": self.created_at,
@@ -206,7 +205,7 @@ class TrainingDataset:
     def from_dict(cls, data: dict[str, Any]) -> "TrainingDataset":
         if not isinstance(data, dict):
             raise ValueError("dataset document must be an object")
-        if data.get("schema_version") != TRAINING_SCHEMA_VERSION:
+        if data.get("schema_version") not in (TRAINING_SCHEMA_VERSION, MULTIMODAL_SCHEMA_VERSION):
             raise ValueError("unsupported training dataset schema")
         metadata = data.get("metadata")
         if not isinstance(metadata, dict):
@@ -286,6 +285,8 @@ class TrainingDatasetStore:
             source=source,
             hands=frame.hands,
             aspect_ratio=frame.aspect_ratio,
+            pose=frame.pose,
+            faces=frame.faces,
         )
         candidate = TrainingDataset(
             created_at=self._dataset.created_at,
@@ -314,6 +315,9 @@ class TrainingDatasetStore:
         self._load_error = None
 
     def save(self) -> None:
+        if self._load_error is not None and self.path.exists():
+            raise ValueError(f"Existing dataset was not overwritten because it could not be loaded: "
+                             f"{self.path}. Back up or repair the file before capturing new samples.")
         with atomic_text_file(self.path) as fh:
             json.dump(self._dataset.to_dict(), fh, ensure_ascii=False, indent=2)
             fh.write("\n")

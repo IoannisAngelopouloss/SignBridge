@@ -4,14 +4,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import cv2
-import mediapipe as mp
-import numpy as np
 from mediapipe.tasks.python import BaseOptions, vision
 
 from signbridge.core.config import IS_PACKAGED, AppConfig
 from signbridge.utils.logger import get_logger
 from signbridge.vision.landmarks import HandData, Landmark
+from signbridge.vision.video_tracker import VideoTracker
 
 log = get_logger(__name__)
 
@@ -29,7 +27,7 @@ def model_missing_message(path: Path) -> str:
     )
 
 
-class HandTracker:
+class HandTracker(VideoTracker[tuple[HandData, ...]]):
     """Detects up to ``max_hands`` hands in BGR frames.
 
     The frame must be the *unmirrored* camera image: MediaPipe reports the
@@ -51,25 +49,11 @@ class HandTracker:
             min_hand_presence_confidence=config.min_presence_confidence,
             min_tracking_confidence=config.min_tracking_confidence,
         )
-        self._landmarker = vision.HandLandmarker.create_from_options(options)
-        self._last_ts_ms = -1
+        super().__init__(vision.HandLandmarker.create_from_options(options))
         log.info("HandTracker ready (model=%s, max_hands=%d)", model_path.name, config.max_hands)
 
-    def detect(self, frame_bgr: np.ndarray, timestamp_ms: int) -> tuple[HandData, ...]:
-        """Run detection on one frame.
-
-        ``timestamp_ms`` must increase between calls; if it does not, it is
-        nudged forward because MediaPipe VIDEO mode rejects non-monotonic times.
-        Hands are returned left first, then right.
-        """
-        if timestamp_ms <= self._last_ts_ms:
-            timestamp_ms = self._last_ts_ms + 1
-        self._last_ts_ms = timestamp_ms
-
-        rgb = np.ascontiguousarray(cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB))
-        image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
-        result = self._landmarker.detect_for_video(image, timestamp_ms)
-
+    @staticmethod
+    def _convert(result: vision.HandLandmarkerResult) -> tuple[HandData, ...]:
         hands: list[HandData] = []
         for lms, handed in zip(result.hand_landmarks, result.handedness):
             best = handed[0]
@@ -80,13 +64,3 @@ class HandTracker:
             ))
         hands.sort(key=lambda h: h.handedness != "Left")
         return tuple(hands)
-
-    def close(self) -> None:
-        """Release native resources."""
-        self._landmarker.close()
-
-    def __enter__(self) -> "HandTracker":
-        return self
-
-    def __exit__(self, *exc: object) -> None:
-        self.close()

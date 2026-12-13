@@ -1,14 +1,5 @@
 #!/usr/bin/env python3
-"""Download the MediaPipe Hand Landmarker model into assets/models/.
-
-This is the only step of SignBridge that needs internet access. The model is
-Google's official float16 bundle, as referenced from the MediaPipe docs:
-https://developers.google.com/edge/mediapipe/solutions/vision/hand_landmarker
-
-Usage:
-    python scripts/setup_model.py            # download if missing
-    python scripts/setup_model.py --force    # re-download
-"""
+"""Download the pinned MediaPipe hand, pose and face models into assets/models/."""
 
 from __future__ import annotations
 
@@ -17,30 +8,40 @@ import sys
 import urllib.error
 from pathlib import Path
 
-from signbridge.core.model_assets import MODEL_URL, download_model
+from signbridge.core.config import DEFAULT_MODEL_PATH, FACE_MODEL_NAME, POSE_MODEL_NAME
+from signbridge.core.model_assets import (
+    FACE_MODEL_URL, MODEL_CHECKSUMS, MODEL_URL, POSE_MODEL_URL, download_model, is_current_model,
+)
 
-DEFAULT_DEST = Path(__file__).resolve().parents[1] / "assets" / "models" / "hand_landmarker.task"
+MODELS = {
+    "hand": (DEFAULT_MODEL_PATH, MODEL_URL),
+    "pose": (DEFAULT_MODEL_PATH.with_name(POSE_MODEL_NAME), POSE_MODEL_URL),
+    "face": (DEFAULT_MODEL_PATH.with_name(FACE_MODEL_NAME), FACE_MODEL_URL),
+}
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--force", action="store_true", help="re-download even if present")
-    parser.add_argument("--url", default=MODEL_URL, help="override the model URL")
-    parser.add_argument("--dest", type=Path, default=DEFAULT_DEST, help="output path")
+    parser.add_argument("--model", choices=MODELS, help="download only this model")
+    parser.add_argument("--url", help="override the URL for one model (defaults to hand)")
+    parser.add_argument("--dest", type=Path, help="override the path for one model (defaults to hand)")
     args = parser.parse_args()
-
-    if args.dest.is_file() and not args.force:
-        print(f"Model already present: {args.dest} ({args.dest.stat().st_size / 1e6:.1f} MB)")
-        return 0
-    print(f"Downloading hand landmarker model\n  from {args.url}\n  to   {args.dest}")
-    try:
-        download_model(args.dest, args.url)
-    except (urllib.error.URLError, TimeoutError, RuntimeError, OSError) as exc:
-        print(f"\nDownload failed: {exc}", file=sys.stderr)
-        print("Check your internet connection / proxy, or download the file manually from the URL "
-              "above and place it at the destination path.", file=sys.stderr)
-        return 1
-    print(f"Done: {args.dest} ({args.dest.stat().st_size / 1e6:.1f} MB)")
+    selected = args.model or ("hand" if args.url or args.dest else None)
+    for name in (selected,) if selected else MODELS:
+        default_path, default_url = MODELS[name]
+        dest, url = args.dest or default_path, args.url or default_url
+        try:
+            current = (is_current_model(dest, url) if url in MODEL_CHECKSUMS else dest.is_file())
+            if current and not args.force:
+                print(f"Model already present: {dest}")
+                continue
+            print(f"Downloading {name} landmarker model\n  from {url}\n  to   {dest}")
+            download_model(dest, url)
+        except (urllib.error.URLError, TimeoutError, RuntimeError, OSError) as exc:
+            print(f"Could not download {name} model: {exc}", file=sys.stderr)
+            return 1
+        print(f"Done: {dest} ({dest.stat().st_size / 1e6:.1f} MB)")
     return 0
 
 

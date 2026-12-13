@@ -8,6 +8,10 @@ from signbridge.vision.landmarks import FrameData
 
 log = get_logger(__name__)
 
+# Bound the memory used by dense recordings. Hand-only recordings still
+# reach the default frame limit long before this many stored points.
+MAX_RECORDING_POINTS = 2_000_000
+
 
 class Recorder:
     """Collects ``FrameData`` between ``start()`` and ``stop()``.
@@ -23,6 +27,8 @@ class Recorder:
         self._recording = False
         self._metadata: SessionMetadata | None = None
         self.limit_reached = False
+        self.point_limit_reached = False
+        self._point_count = 0
 
     @property
     def is_recording(self) -> bool:
@@ -45,19 +51,27 @@ class Recorder:
         """Begin a new recording, discarding any previous one."""
         self._frames = []
         self.limit_reached = False
+        self.point_limit_reached = False
+        self._point_count = 0
         self._metadata = metadata or SessionMetadata()
         self._recording = True
         log.info("Recording started (session %s)", self._metadata.session_id)
 
     def add(self, frame: FrameData) -> bool:
         """Store a frame. Returns False when ignored or when recording ended
-        because the frame limit was reached."""
+        because a recording limit was reached."""
         if not self._recording:
             return False
-        if not frame.hands and not self.record_empty_frames:
+        if not self.record_empty_frames and not (frame.hands or frame.has_extended_landmarks):
             return True
         self._frames.append(frame)
-        if len(self._frames) >= self.max_frames:
+        self._point_count += (
+            sum(len(hand.landmarks) for hand in frame.hands)
+            + sum(len(face.landmarks) for face in frame.faces)
+            + (len(frame.pose.landmarks) + len(frame.pose.world_landmarks) if frame.pose else 0)
+        )
+        self.point_limit_reached = self._point_count >= MAX_RECORDING_POINTS
+        if len(self._frames) >= self.max_frames or self.point_limit_reached:
             self.limit_reached = True
             self.stop()
             return False
@@ -73,3 +87,5 @@ class Recorder:
         self._frames = []
         self._metadata = None
         self.limit_reached = False
+        self.point_limit_reached = False
+        self._point_count = 0

@@ -58,7 +58,6 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          $env:SIGNBRIDGE_MODEL_PATH = Join-Path $PWD 'assets/models/hand_landmarker.task'
           $entry = switch ($env:RUNNER_OS) {
             'Windows' { 'dist/SignBridge/SignBridge.exe' }
             'Linux' { 'dist/SignBridge/SignBridge' }
