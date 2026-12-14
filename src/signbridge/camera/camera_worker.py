@@ -20,6 +20,7 @@ from signbridge.camera.screen_capture import (
 )
 from signbridge.core.config import AppConfig
 from signbridge.core.model_assets import download_model, is_current_model
+from signbridge.data.sequence_recorder import SequenceRecorder
 from signbridge.utils.logger import get_logger
 from signbridge.vision.drawing import draw_landmarks
 from signbridge.vision.face_tracker import FaceTracker
@@ -28,9 +29,8 @@ from signbridge.vision.hand_tracker import (
     ModelNotFoundError,
     model_missing_message,
 )
-from signbridge.vision.landmarks import FrameData
+from signbridge.vision.pipeline import TrackingPipeline
 from signbridge.vision.pose_tracker import PoseTracker
-from signbridge.vision.video_tracker import video_image
 
 log = get_logger(__name__)
 
@@ -59,11 +59,13 @@ class CameraWorker(QThread):
     camera_error = Signal(str)
     source_ended = Signal()
     models_unavailable = Signal(object)
+    sequence_ended = Signal()
 
     def __init__(self, config: AppConfig, parent=None, *, screen: ScreenSource | None = None) -> None:
         super().__init__(parent)
         self._config = config
         self._screen = screen
+        self.sequence_recorder = SequenceRecorder()
         self.mirror_display = config.mirror_display and screen is None
         self._ui_ready = threading.Event()
         self._ui_ready.set()
@@ -71,6 +73,10 @@ class CameraWorker(QThread):
     def frame_consumed(self) -> None:
         """Called by the GUI after it has displayed the last image."""
         self._ui_ready.set()
+
+    @property
+    def config(self) -> AppConfig:
+        return self._config
 
     def stop(self, timeout_ms: int = 5000) -> None:
         """Ask the loop to end and wait for the thread to finish."""
@@ -130,8 +136,7 @@ class CameraWorker(QThread):
     def _loop(self, source: CameraManager | ScreenSource, hand: HandTracker,
               pose: PoseTracker | None, face: FaceTracker | None, announced: bool) -> None:
         start = time.monotonic()
-        timestamp_ms = -1
-        frame_number = 0
+        pipeline = TrackingPipeline(hand, pose, face)
         failures = 0
         window_start = start
         window_frames = 0
@@ -150,16 +155,9 @@ class CameraWorker(QThread):
                 self.camera_started.emit(frame.shape[1], frame.shape[0])
                 announced = True
 
-            timestamp_ms = max(timestamp_ms + 1, int((time.monotonic() - start) * 1000))
-            image = video_image(frame)
-            hands = hand.detect_image(image, timestamp_ms)
-            body = pose.detect_image(image, timestamp_ms) if pose else None
-            faces = face.detect_image(image, timestamp_ms) if face else ()
-            frame_number += 1
-            result = FrameData(
-                time.time(), frame_number, hands, frame.shape[1] / frame.shape[0],
-                pose=body, faces=faces,
-            )
+            result = pipeline.process(frame, int((time.monotonic() - start) * 1000), time.time())
+            if self.sequence_recorder.add(result, frame):
+                self.sequence_ended.emit()
             self.result_ready.emit(result)
 
             if self._ui_ready.is_set():

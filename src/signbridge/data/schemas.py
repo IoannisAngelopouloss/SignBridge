@@ -64,56 +64,53 @@ class SessionMetadata:
         }
 
 
-def hand_to_dict(hand: HandData) -> dict[str, Any]:
+def hand_to_dict(hand: HandData, *, decimals: int | None = COORD_DECIMALS) -> dict[str, Any]:
     """Serialise one hand with all 21 named landmarks."""
     return {
         "handedness": hand.handedness,
-        "confidence": round(hand.confidence, COORD_DECIMALS),
-        "landmarks": [
-            {
-                "index": i,
-                "name": LANDMARK_NAMES[i],
-                "x": round(lm.x, COORD_DECIMALS),
-                "y": round(lm.y, COORD_DECIMALS),
-                "z": round(lm.z, COORD_DECIMALS),
-            }
-            for i, lm in enumerate(hand.landmarks)
-        ],
+        "confidence": _round(hand.confidence, decimals),
+        "landmarks": _point_list(hand.landmarks, LANDMARK_NAMES, decimals),
     }
 
 
-def _round(value: float | None) -> float | None:
-    return round(value, COORD_DECIMALS) if value is not None else None
+def _round(value: float | None, decimals: int | None = COORD_DECIMALS) -> float | None:
+    return round(value, decimals) if value is not None and decimals is not None else value
 
 
-def _point_dict(index: int, name: str, point: Landmark | PoseLandmark) -> dict[str, Any]:
-    result = {"index": index, "name": name, "x": _round(point.x),
-              "y": _round(point.y), "z": _round(point.z)}
+def _point_dict(index: int, name: str, point: Landmark | PoseLandmark,
+                decimals: int | None) -> dict[str, Any]:
+    result = {"index": index, "name": name, "x": _round(point.x, decimals),
+              "y": _round(point.y, decimals), "z": _round(point.z, decimals)}
     if isinstance(point, PoseLandmark):
-        result.update(visibility=_round(point.visibility), presence=_round(point.presence))
+        result.update(visibility=_round(point.visibility, decimals),
+                      presence=_round(point.presence, decimals))
     return result
 
 
-def _point_list(points, names) -> list[dict[str, Any]]:
-    return [_point_dict(i, names[i], point) for i, point in enumerate(points)]
+def _point_list(points: tuple[Landmark | PoseLandmark, ...], names: tuple[str, ...],
+                decimals: int | None) -> list[dict[str, Any]]:
+    if len(points) > len(names):
+        raise ValueError(f"Expected at most {len(names)} landmarks")
+    return [_point_dict(i, names[i], point, decimals) for i, point in enumerate(points)]
 
 
-def extended_to_dict(pose: PoseData | None, faces: tuple[FaceData, ...]) -> dict[str, Any]:
+def extended_to_dict(pose: PoseData | None, faces: tuple[FaceData, ...], *,
+                     decimals: int | None = COORD_DECIMALS) -> dict[str, Any]:
     """Serialize optional modalities, omitting those absent in this frame."""
     data: dict[str, Any] = {}
     if pose is not None:
         data["pose"] = {
-            "landmarks": _point_list(pose.landmarks, POSE_LANDMARK_NAMES),
-            "world_landmarks": _point_list(pose.world_landmarks, POSE_LANDMARK_NAMES),
+            "landmarks": _point_list(pose.landmarks, POSE_LANDMARK_NAMES, decimals),
+            "world_landmarks": _point_list(pose.world_landmarks, POSE_LANDMARK_NAMES, decimals),
         }
     if faces:
         data["faces"] = [
             {
-                "landmarks": _point_list(face.landmarks, FACE_LANDMARK_NAMES),
-                "blendshapes": [{"name": blend.name, "score": _round(blend.score)}
+                "landmarks": _point_list(face.landmarks, FACE_LANDMARK_NAMES, decimals),
+                "blendshapes": [{"name": blend.name, "score": _round(blend.score, decimals)}
                                 for blend in face.blendshapes],
                 "transformation_matrix": (
-                    [[_round(value) for value in row] for row in face.transformation_matrix]
+                    [[_round(value, decimals) for value in row] for row in face.transformation_matrix]
                     if face.transformation_matrix is not None else None
                 ),
             }
@@ -125,7 +122,10 @@ def extended_to_dict(pose: PoseData | None, faces: tuple[FaceData, ...]) -> dict
 def finite_number(value: Any, field_name: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f"{field_name} must be a number")
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{field_name} must be finite") from exc
     if not math.isfinite(number):
         raise ValueError(f"{field_name} must be finite")
     return number
@@ -150,7 +150,7 @@ def _read_points(data: Any, names: tuple[str, ...], point_type):
     result = []
     for index, (point, name) in enumerate(zip(points, names)):
         point = _object(point, "landmark")
-        if point.get("index") != index or point.get("name") != name:
+        if type(point.get("index")) is not int or point["index"] != index or point.get("name") != name:
             raise ValueError("landmark indices and names must match the model order")
         xyz = tuple(finite_number(point.get(axis), axis) for axis in ("x", "y", "z"))
         if point_type is PoseLandmark:
@@ -162,6 +162,17 @@ def _read_points(data: Any, names: tuple[str, ...], point_type):
         else:
             result.append(Landmark(*xyz))
     return tuple(result)
+
+
+def hand_from_dict(data: Any) -> HandData:
+    hand = _object(data, "hand")
+    side = hand.get("handedness")
+    if side not in ("Left", "Right"):
+        raise ValueError(f"unsupported handedness: {side}")
+    confidence = finite_number(hand.get("confidence"), "confidence")
+    if not 0 <= confidence <= 1:
+        raise ValueError("confidence must be between 0 and 1")
+    return HandData(side, confidence, _read_points(hand.get("landmarks"), LANDMARK_NAMES, Landmark))
 
 
 def extended_from_dict(data: dict[str, Any]) -> tuple[PoseData | None, tuple[FaceData, ...]]:

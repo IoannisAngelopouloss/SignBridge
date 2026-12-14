@@ -22,6 +22,7 @@ from signbridge.core.constants import APP_NAME, APP_VERSION
 from signbridge.data.exporter import export_csv, export_json
 from signbridge.data.recorder import Recorder
 from signbridge.data.schemas import SessionMetadata
+from signbridge.data.sequence_store import SequenceStore
 from signbridge.data.training_dataset import TrainingDataset, TrainingDatasetStore
 from signbridge.data.training_exporter import export_training_csv, export_training_json
 from signbridge.ui.camera_widget import CameraWidget
@@ -30,6 +31,7 @@ from signbridge.ui.label_dialog import LabelPoseDialog
 from signbridge.ui.landmark_panel import LandmarkPanel
 from signbridge.ui.mode_selector import ModeSelector
 from signbridge.ui.recording_panel import RecordingPanel
+from signbridge.ui.sequence_dialog import SequenceDialog
 from signbridge.ui.settings_dialog import SettingsDialog
 from signbridge.ui.source_selector import SourceSelector
 from signbridge.ui.status_panel import StatusPanel
@@ -66,11 +68,15 @@ class MainWindow(QMainWindow):
         config: AppConfig | None = None,
         *,
         training_store: TrainingDatasetStore | None = None,
+        sequence_store: SequenceStore | None = None,
     ) -> None:
         super().__init__()
         self.config = config or AppConfig.load()
         self.recorder = Recorder(self.config.max_recording_frames, self.config.record_empty_frames)
         self.training_store = training_store or TrainingDatasetStore()
+        self.sequence_store = sequence_store or SequenceStore()
+        self._sequence_dialog: SequenceDialog | None = None
+        self._close_after_sequence = False
         self._imported_matcher: PoseMatcher | None = None
         self._worker: CameraWorker | None = None
         self._capture_live = False
@@ -167,7 +173,7 @@ class MainWindow(QMainWindow):
         self.setStatusBar(QStatusBar())
         self.statusBar().setContentsMargins(20, 0, 20, 0)
         self.statusBar().setFixedHeight(32)
-        privacy = QLabel("Landmarks only · No video stored")
+        privacy = QLabel("Local processing · Images off by default")
         privacy.setProperty("role", "muted")
         self.statusBar().addPermanentWidget(privacy)
         self.statusBar().showMessage("Ready")
@@ -182,6 +188,7 @@ class MainWindow(QMainWindow):
         self.train_panel.export_json_requested.connect(lambda: self.export_training_dataset("json"))
         self.train_panel.export_csv_requested.connect(lambda: self.export_training_dataset("csv"))
         self.train_panel.clear_requested.connect(self.clear_training_dataset)
+        self.train_panel.sequences_requested.connect(self.open_sequences)
         self._refresh_dataset_summary()
         self.capture_btn.setFocus()
 
@@ -301,6 +308,7 @@ class MainWindow(QMainWindow):
         worker.camera_error.connect(self._on_camera_error)
         worker.source_ended.connect(self._on_source_ended)
         worker.models_unavailable.connect(self.landmark_panel.set_unavailable_models)
+        worker.sequence_ended.connect(self._on_sequence_ended)
         worker.finished.connect(self._on_worker_finished)
         self._worker = worker
         status = (f"{self._source_name()}: starting…" if self.config.model_path.is_file()
@@ -313,6 +321,7 @@ class MainWindow(QMainWindow):
     def stop_camera(self) -> None:
         """Stop capture (and any recording, keeping recorded data)."""
         self._capture_live = False
+        self._sync_sequence_source()
         self.camera_widget.set_pose_label(None)
         self._refresh_train_capture_state()
         if self.recorder.is_recording:
@@ -335,6 +344,7 @@ class MainWindow(QMainWindow):
 
     def _reset_live_views(self) -> None:
         self._capture_live = False
+        self._sync_sequence_source()
         self._capture_size = None
         self._latest_frame = None
         self._preview_frame = None
@@ -351,6 +361,7 @@ class MainWindow(QMainWindow):
             return
         self._capture_live = True
         self._capture_size = (width, height)
+        self._sync_sequence_source()
         name = self._source_name()
         _set_pill(self.camera_pill, f"{name}: on · {width}×{height}", "ok")
         _set_pill(self.detection_pill, "Detection: no hands", "active")
@@ -361,6 +372,7 @@ class MainWindow(QMainWindow):
         if self._worker is not None and self._worker.isInterruptionRequested():
             return
         self._capture_live = False
+        self._sync_sequence_source()
         self.camera_widget.set_pose_label(None)
         self._refresh_train_capture_state()
         if self.recorder.is_recording:
@@ -376,6 +388,7 @@ class MainWindow(QMainWindow):
         if self._worker is not None and self._worker.isInterruptionRequested():
             return
         self._capture_live = False
+        self._sync_sequence_source()
         self.camera_widget.set_pose_label(None)
         self._refresh_train_capture_state()
         name = self._source_name()
@@ -492,6 +505,46 @@ class MainWindow(QMainWindow):
             self.training_store.class_counts, self.training_store.sample_count)
         self.train_panel.set_export_enabled(self.training_store.sample_count > 0)
 
+    def open_sequences(self) -> None:
+        if self._sequence_dialog is None:
+            dialog = SequenceDialog(self.sequence_store, self)
+            dialog.count_changed.connect(self.train_panel.set_sequence_count)
+            dialog.operation_finished.connect(self._on_sequence_operation_finished)
+            self._sequence_dialog = dialog
+        self._sync_sequence_source()
+        self._sequence_dialog.refresh_catalog()
+        self._sequence_dialog.show()
+        self._sequence_dialog.raise_()
+        self._sequence_dialog.activateWindow()
+
+    def _sync_sequence_source(self) -> None:
+        if self._sequence_dialog is None:
+            return
+        worker = self._worker if self._capture_live else None
+        if worker is None:
+            self._sequence_dialog.set_source(None)
+        else:
+            self._sequence_dialog.set_source(
+                worker.sequence_recorder, self._session_metadata().source, worker.config.max_recording_frames,
+            )
+
+    def _on_sequence_ended(self) -> None:
+        if self.sender() is self._worker and self._sequence_dialog is not None:
+            self._sequence_dialog.check_progress()
+
+    def _on_sequence_operation_finished(self) -> None:
+        dialog = self._sequence_dialog
+        if dialog is None:
+            return
+        if self._close_after_sequence:
+            self._close_after_sequence = False
+            if dialog.unsaved:
+                self.open_sequences()
+            else:
+                self.close()
+        elif not dialog.isVisible() and dialog.status.text():
+            self.statusBar().showMessage(dialog.status.text())
+
     def export_training_dataset(self, fmt: str) -> Path | None:
         if self.training_store.sample_count == 0:
             return None
@@ -546,7 +599,7 @@ class MainWindow(QMainWindow):
 
     # ----------------------------------------------------------- recording
     def _session_metadata(self) -> SessionMetadata:
-        cfg = self.config
+        cfg = self._worker.config if self._worker is not None else self.config
         size = self.status_panel._values["Resolution"].text()
         is_camera = self.source_selector.current_data() == "camera"
         width, height = self._capture_size or (cfg.frame_width, cfg.frame_height)
@@ -639,6 +692,22 @@ class MainWindow(QMainWindow):
 
     # --------------------------------------------------------------- close
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt API
+        dialog = self._sequence_dialog
+        if dialog is not None:
+            dialog.finish_recording()
+            if dialog.busy:
+                self._close_after_sequence = True
+                self.statusBar().showMessage("Finishing sequence dataset work before closing…")
+                event.ignore()
+                return
+            if dialog.unsaved and not getattr(self, "_close_after_stop", False) and QMessageBox.question(
+                    self, "Unsaved sequence", "Quit and discard the unsaved signing sequence?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+            ) != QMessageBox.StandardButton.Yes:
+                self.open_sequences()
+                event.ignore()
+                return
         if not getattr(self, "_close_after_stop", False) and (
             self._unsaved or (self.recorder.is_recording and self.recorder.frame_count)
         ):

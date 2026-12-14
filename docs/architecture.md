@@ -1,13 +1,14 @@
 # Landmark architecture
 
-The camera worker owns the source and MediaPipe detectors for one capture
-session. It converts each unmirrored BGR frame to a single MediaPipe RGB image
-and sends it to the hand, body and face trackers with the same strictly
-increasing timestamp in milliseconds. Qt receives an immutable `FrameData`
-with the detection results and the wall-clock timestamp in seconds. Preview
-backpressure drops image updates while every processed result remains available
-to the recorder. The worker releases the source and all initialized detectors
-when capture ends, including when a later detector fails to initialize.
+The camera worker owns the source, MediaPipe detectors and a
+`TrackingPipeline` for one capture session. The pipeline converts each
+unmirrored BGR frame to one MediaPipe RGB image and sends it to all detectors
+with the same strictly increasing monotonic timestamp in milliseconds.
+`FrameData` carries a capture ID, frame number, that timestamp, and the Unix
+timestamp measured before inference. Preview backpressure drops image updates
+while every processed result remains available to both recorders. The worker
+releases the source and all initialized detectors when capture ends, including
+when a later detector fails to initialize.
 
 - `HandTracker` keeps the existing 21-point hand representation and sorts
   results left first. Hand confidence is the handedness classification score.
@@ -29,6 +30,17 @@ with low visibility or presence and mirrors only the preview. The inspector
 updates the selected body or face tab and shows at most 24 face points at a time.
 All detected points are available for recording, including points omitted from
 the overlay.
+
+Train Mode's **Signing sequences** dialog uses a separate recorder from the
+legacy Track sessions and static pose dataset. The worker feeds it before
+drawing overlays. The recorder samples landmarks, notes interruptions between
+retained frames, and optionally encodes the same source frame as a JPEG. Its
+lock covers only capture state; the GUI can detach a recording while the
+camera is processing the next frame. The dialog saves, reads, validates and
+exports samples in a background thread. Motion features are calculated from
+the original points on export or via the Python preprocessing API.
+See [signing sequences](signing-sequences.md) for the schema, limits, and
+feature definitions.
 
 ## Data formats
 

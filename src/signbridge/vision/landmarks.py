@@ -69,6 +69,9 @@ class FrameData:
     aspect_ratio: float | None = None
     pose: PoseData | None = None
     faces: tuple[FaceData, ...] = ()
+    capture_id: str | None = None
+    capture_ms: int | None = None  # monotonic milliseconds since capture started
+    motion_breaks: tuple[str, ...] = ()  # discontinuities observed between retained frames
 
     @property
     def has_extended_landmarks(self) -> bool:

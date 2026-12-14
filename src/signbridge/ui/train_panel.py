@@ -18,6 +18,7 @@ class TrainPanel(QFrame):
     export_json_requested = Signal()
     export_csv_requested = Signal()
     clear_requested = Signal()
+    sequences_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -46,6 +47,7 @@ class TrainPanel(QFrame):
         self.export_json_btn = QPushButton("Export JSON")
         self.export_csv_btn = QPushButton("Export CSV")
         self.clear_btn = QPushButton("Clear dataset")
+        self.sequences_btn = QPushButton("Signing sequences…")
         self.export_json_btn.setEnabled(False)
         self.export_csv_btn.setEnabled(False)
 
@@ -65,6 +67,7 @@ class TrainPanel(QFrame):
         actions.addWidget(self.export_json_btn, 0, 0)
         actions.addWidget(self.export_csv_btn, 0, 1)
         actions.addWidget(self.clear_btn, 1, 0, 1, 2)
+        actions.addWidget(self.sequences_btn, 2, 0, 1, 2)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 12, 16, 12)
@@ -85,6 +88,10 @@ class TrainPanel(QFrame):
         self.export_json_btn.clicked.connect(self.export_json_requested.emit)
         self.export_csv_btn.clicked.connect(self.export_csv_requested.emit)
         self.clear_btn.clicked.connect(self.clear_requested.emit)
+        self.sequences_btn.clicked.connect(self.sequences_requested.emit)
+
+    def set_sequence_count(self, count: int) -> None:
+        self.sequences_btn.setText(f"Signing sequences ({count})…")
 
     def update_frame(self, frame: FrameData | None, camera_live: bool) -> None:
         has_hands = bool(frame and frame.hands)

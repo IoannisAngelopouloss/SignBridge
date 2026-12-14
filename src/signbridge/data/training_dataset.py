@@ -12,11 +12,11 @@ from pathlib import Path
 from typing import Any
 
 from signbridge.core.config import user_data_dir
-from signbridge.core.constants import APP_VERSION, LANDMARK_NAMES, MULTIMODAL_SCHEMA_VERSION, SCHEMA_VERSION
+from signbridge.core.constants import APP_VERSION, MULTIMODAL_SCHEMA_VERSION, SCHEMA_VERSION
 from signbridge.data.atomic import atomic_text_file
-from signbridge.data.schemas import extended_from_dict, extended_to_dict, finite_number, hand_to_dict
+from signbridge.data.schemas import extended_from_dict, extended_to_dict, finite_number, hand_from_dict, hand_to_dict
 from signbridge.utils.logger import get_logger
-from signbridge.vision.landmarks import FaceData, FrameData, HandData, Landmark, PoseData
+from signbridge.vision.landmarks import FaceData, FrameData, HandData, PoseData
 
 log = get_logger(__name__)
 
@@ -27,7 +27,6 @@ COORDINATE_SEMANTICS = (
     "handedness = subject's own hand"
 )
 VALID_SOURCES = frozenset({"camera", "screen_capture"})
-VALID_HANDEDNESS = frozenset({"Left", "Right"})
 
 
 def normalize_training_label(label: str) -> str:
@@ -49,38 +48,6 @@ def _non_empty_text(value: Any, field_name: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{field_name} must be a non-empty string")
     return value
-
-
-def _hand_from_dict(data: dict[str, Any]) -> HandData:
-    if not isinstance(data, dict):
-        raise ValueError("hand data must be an object")
-    handedness = _non_empty_text(data.get("handedness"), "handedness")
-    if handedness not in VALID_HANDEDNESS:
-        raise ValueError(f"unsupported handedness: {handedness}")
-    confidence = finite_number(data.get("confidence"), "confidence")
-    if not 0.0 <= confidence <= 1.0:
-        raise ValueError("confidence must be between 0 and 1")
-    landmark_data = data.get("landmarks")
-    if not isinstance(landmark_data, list) or len(landmark_data) != len(LANDMARK_NAMES):
-        raise ValueError("each hand must contain exactly 21 landmarks")
-    landmarks: list[Landmark] = []
-    for expected_index, point in enumerate(landmark_data):
-        if not isinstance(point, dict):
-            raise ValueError("landmark data must be an object")
-        if point.get("index") != expected_index:
-            raise ValueError("landmark indices must be consecutive")
-        if point.get("name") != LANDMARK_NAMES[expected_index]:
-            raise ValueError("landmark names must match their indices")
-        landmarks.append(Landmark(
-            finite_number(point.get("x"), "landmark x"),
-            finite_number(point.get("y"), "landmark y"),
-            finite_number(point.get("z"), "landmark z"),
-        ))
-    return HandData(
-        handedness=handedness,
-        confidence=confidence,
-        landmarks=tuple(landmarks),
-    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,7 +104,7 @@ class LabeledPose:
         hands_data = data.get("hands")
         if not isinstance(hands_data, list) or not 1 <= len(hands_data) <= 2:
             raise ValueError("a sample must contain one or two hands")
-        hands = tuple(_hand_from_dict(hand) for hand in hands_data)
+        hands = tuple(hand_from_dict(hand) for hand in hands_data)
         aspect_ratio = None
         if "aspect_ratio" in data:
             aspect_ratio = finite_number(data["aspect_ratio"], "aspect_ratio")

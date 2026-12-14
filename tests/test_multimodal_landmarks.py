@@ -16,12 +16,14 @@ from signbridge.core.config import AppConfig
 from signbridge.data import recorder
 from signbridge.data.exporter import export_csv, export_json
 from signbridge.data.schemas import CSV_COLUMNS, SessionMetadata, extended_from_dict, frame_to_dict
+from signbridge.data.sequence import RecordingOptions
 from signbridge.data.training_dataset import TrainingDataset, TrainingDatasetStore
 from signbridge.data.training_exporter import export_training_csv, export_training_json
 from signbridge.ui.landmark_panel import LandmarkPanel
 from signbridge.ui.settings_dialog import SettingsDialog
 from signbridge.vision.drawing import draw_landmarks
 from signbridge.vision.face_tracker import FaceTracker
+from signbridge.vision.hand_tracker import HandTracker
 from signbridge.vision.landmarks import Blendshape, FaceData, Landmark, PoseData, PoseLandmark
 from signbridge.vision.pose_tracker import PoseTracker
 
@@ -49,6 +51,30 @@ def _patch_detector(monkeypatch, kind, *results):
     create = Mock(return_value=detector)
     monkeypatch.setattr(kind, "create_from_options", create)
     return create, detector
+
+
+def test_hand_tracker_preserves_complete_hands_and_ignores_incomplete_detections(monkeypatch, tmp_path):
+    path = tmp_path / "hand.task"
+    path.touch()
+    monkeypatch.setenv("SIGNBRIDGE_MODEL_PATH", str(path))
+    points = [SimpleNamespace(x=i / 40, y=.25, z=-.05) for i in range(21)]
+    right = SimpleNamespace(category_name="Right", score=.95)
+    left = SimpleNamespace(category_name="Left", score=.9)
+    create, detector = _patch_detector(
+        monkeypatch, vision.HandLandmarker,
+        SimpleNamespace(hand_landmarks=[points, points, points, points[:-1]],
+                        handedness=[[right], [left], [], [right]]),
+        SimpleNamespace(hand_landmarks=[], handedness=[]),
+    )
+    blank = np.zeros((8, 8, 3), np.uint8)
+    with HandTracker(AppConfig()) as tracker:
+        hands = tracker.detect(blank, 42)
+        assert [(hand.handedness, len(hand.landmarks)) for hand in hands] == [("Left", 21), ("Right", 21)]
+        assert hands[0].landmarks[20] == (.5, .25, -.05)
+        assert tracker.detect(blank, 42) == ()
+    assert create.call_args.args[0].running_mode == vision.RunningMode.VIDEO
+    assert [call.args[1] for call in detector.detect_for_video.call_args_list] == [42, 43]
+    detector.close.assert_called_once()
 
 
 def test_pose_tracker_video_options_and_missing_detection(monkeypatch, tmp_path, modalities):
@@ -229,6 +255,7 @@ def test_worker_shares_frames_and_releases_resources(monkeypatch, tmp_path, moda
         release=lambda: closed.append("screen"), resolution=(20, 16),
     )
     worker = camera_worker.CameraWorker(AppConfig(), screen=screen)
+    worker.sequence_recorder.start(RecordingOptions("test", "screen_capture"))
     results, previews, errors, ended, unavailable = [], [], [], [], []
     worker.result_ready.connect(results.append)
     worker.frame_ready.connect(lambda _image, result: previews.append(result))
@@ -236,16 +263,22 @@ def test_worker_shares_frames_and_releases_resources(monkeypatch, tmp_path, moda
     worker.source_ended.connect(lambda: ended.append(True))
     worker.models_unavailable.connect(unavailable.append)
     worker.run()
+    sequence = worker.sequence_recorder.stop()
 
     assert closed == list(reversed(opened))
     if event == "partial_start":
         assert opened == ["screen", "hand", "pose"]
         assert not detected and not results and not ended
+        assert sequence is None
         assert errors and "face initialization failed" in errors[0]
         return
 
     assert not errors and ended == [True]
     assert len(results) == 2 and previews == results[:1]  # preview throttle only
+    assert sequence.sequence.frames == tuple(results)
+    assert sequence.sequence.info.capture_id == results[0].capture_id == results[1].capture_id
+    assert [result.capture_ms for result in results] == [0, 1]
+    assert [result.timestamp for result in results] == [123, 123]
     assert results[0].aspect_ratio == 1.25
     if event == "missing_models":
         assert unavailable == [("Body", "Face")]
