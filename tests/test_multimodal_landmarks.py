@@ -146,7 +146,7 @@ def test_recording_json_and_csv_keep_modalities_and_legacy_hand_columns(tmp_path
 def test_labeled_dataset_keeps_old_samples_and_round_trips_new_data(tmp_path, frame_factory, modalities):
     store = TrainingDatasetStore(tmp_path / "dataset.json")
     old_sample = store.add("Α", replace(frame_factory(), aspect_ratio=1.5), "camera")
-    legacy_doc = json.loads(store.path.read_text())
+    legacy_doc = json.loads(store.path.read_text(encoding="utf-8"))
     assert legacy_doc["schema_version"] == "1.0"
     assert TrainingDataset.from_dict(legacy_doc).samples[0].aspect_ratio == 1.5
     pose, faces = modalities
@@ -154,14 +154,14 @@ def test_labeled_dataset_keeps_old_samples_and_round_trips_new_data(tmp_path, fr
     reloaded = TrainingDatasetStore(store.path)
     assert reloaded.load_error is None
     exported = export_training_json(reloaded.dataset, tmp_path / "train.json")
-    doc = json.loads(exported.read_text())
+    doc = json.loads(exported.read_text(encoding="utf-8"))
     assert doc["schema_version"] == doc["samples"][1]["schema_version"] == "1.1"
     assert doc["samples"][0] == old_sample.to_dict()
     assert doc["samples"][1] == new_sample.to_dict()
     assert reloaded.dataset.samples[1].pose == pose and reloaded.dataset.samples[1].faces == faces
 
     csv_path = export_training_csv(reloaded.dataset, tmp_path / "train.csv")
-    with csv_path.open(newline="") as file:
+    with csv_path.open(encoding="utf-8", newline="") as file:
         rows = list(csv.DictReader(file))
     assert rows[0]["sample_id"] == old_sample.sample_id and rows[0]["modality"] == "hand"
     face_rows = [row for row in rows if row["modality"] == "face"]
@@ -326,12 +326,12 @@ def test_unreadable_existing_dataset_is_not_overwritten(tmp_path, frame_factory,
     path = tmp_path / "dataset.json"
     store = TrainingDatasetStore(path)
     store.add("Α", replace(frame_factory(), faces=modalities[1]), "camera")
-    document = json.loads(path.read_text())
+    document = json.loads(path.read_text(encoding="utf-8"))
     document["schema_version"] = "9.0"
     original = json.dumps(document)
-    path.write_text(original)
+    path.write_text(original, encoding="utf-8")
     store = TrainingDatasetStore(path)
     assert store.load_error is not None
     with pytest.raises(ValueError, match="was not overwritten"):
         store.add("Β", frame_factory(), "camera")
-    assert path.read_text() == original and store.sample_count == 0
+    assert path.read_text(encoding="utf-8") == original and store.sample_count == 0
