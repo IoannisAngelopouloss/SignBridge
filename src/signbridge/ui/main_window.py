@@ -478,13 +478,16 @@ class MainWindow(QMainWindow):
             return
         try:
             source = "camera" if self.source_selector.current_data() == "camera" else "screen_capture"
-            self.training_store.add(label, frame, source)
+            sample = self.training_store.add(label, frame, source)
         except (OSError, ValueError) as exc:
             log.exception("Could not save training sample")
             QMessageBox.critical(self, "Training dataset", f"Could not save the sample:\n{exc}")
             return
         self._refresh_dataset_summary()
-        self.statusBar().showMessage(f"Saved {label} training sample")
+        message = f"Saved {sample.label} training sample"
+        if len(sample.hands) == 1:
+            message += f" ({sample.hands[0].handedness.lower()} hand)"
+        self.statusBar().showMessage(message)
 
     def _refresh_dataset_summary(self) -> None:
         self._working_matcher = PoseMatcher(self.training_store.dataset)

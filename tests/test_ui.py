@@ -133,6 +133,8 @@ def test_capture_saves_confirmed_label_and_discards_cancelled_label(
 
         assert win.training_store.sample_count == 1
         assert win.training_store.class_counts == {"Α": 1}
+        assert win.training_store.dataset.samples[0].hands[0].handedness == "Left"
+        assert win.statusBar().currentMessage() == "Saved Α training sample (left hand)"
         assert win.train_panel.total_label.text() == "1"
         assert win.train_panel.export_json_btn.isEnabled()
 

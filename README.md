@@ -273,13 +273,15 @@ all three real detectors on a blank frame without opening a camera.
 6.  In **Track Mode**, select **Start recording** to record a landmark
     session. The same button stops recording.
 7.  In **Train Mode**, select **Capture current pose**, then choose a
-    Greek letter or enter a custom label. Cancelling the label dialog
-    discards the capture.
+     Greek letter or enter a custom label. Cancelling the label dialog
+     discards the capture. For one-handed poses, the save confirmation
+     shows which hand was captured.
 8.  Export the Track session or the labeled Train dataset as JSON or CSV.
 9.  Switch to **Track Mode** to match live poses against the saved Train
     dataset. To use a different dataset, select **Import training data**
     and open a Train JSON export. The detected label appears on the camera
-    or screen preview and disappears when no pose matches. Importing uses
+     or screen preview and disappears when no pose matches. One-handed
+     poses only match samples saved with the same hand. Importing uses
     the file for the current session without changing the saved Train dataset.
 
 The application releases the webcam and stops screen capture when capture is

@@ -28,10 +28,7 @@ def _features(hands: tuple[HandData, ...], aspect_ratio: float = 1.0) -> np.ndar
     if not np.isfinite(size) or size <= 1e-8:
         return None
 
-    if len(hands) == 1:
-        if ordered[0].handedness == "Left":
-            offsets[..., 0] *= -1
-    else:
+    if len(hands) == 2:
         wrist_offset = wrists[:, :, :2] - wrists[:, :, :2].mean(axis=0)
         offsets[..., :2] += wrist_offset
     offsets[..., 2] *= 0.5
@@ -42,17 +39,22 @@ def _features(hands: tuple[HandData, ...], aspect_ratio: float = 1.0) -> np.ndar
 
 class PoseMatcher:
     def __init__(self, dataset: TrainingDataset) -> None:
-        poses: dict[tuple[int, bool], list[np.ndarray]] = {}
-        labels: dict[tuple[int, bool], list[str]] = {}
+        poses: dict[tuple[int, str | None, bool], list[np.ndarray]] = {}
+        labels: dict[tuple[int, str | None, bool], list[str]] = {}
         for sample in dataset.samples:
             features = _features(sample.hands, sample.aspect_ratio or 1.0)
             if features is not None:
-                key = len(sample.hands), sample.aspect_ratio is not None
+                key = self._group_key(sample.hands, sample.aspect_ratio is not None)
                 poses.setdefault(key, []).append(features)
                 labels.setdefault(key, []).append(sample.label)
         self._groups = {
             key: (np.stack(group), np.array(labels[key])) for key, group in poses.items()
         }
+
+    @staticmethod
+    def _group_key(hands: tuple[HandData, ...], corrected: bool) -> tuple[int, str | None, bool]:
+        side = hands[0].handedness if len(hands) == 1 else None
+        return len(hands), side, corrected
 
     @property
     def has_usable_poses(self) -> bool:
@@ -62,7 +64,7 @@ class PoseMatcher:
         distance_groups = []
         label_groups = []
         for corrected in (False, True):
-            group = self._groups.get((len(hands), corrected))
+            group = self._groups.get(self._group_key(hands, corrected))
             if group is None or (corrected and aspect_ratio is None):
                 continue
             features = _features(hands, (aspect_ratio or 1.0) if corrected else 1.0)
