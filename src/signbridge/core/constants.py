@@ -9,6 +9,7 @@ APP_VERSION = __version__
 
 # Version of the exported data format. Bump when the JSON/CSV layout changes.
 SCHEMA_VERSION = "1.0"
+MULTIMODAL_SCHEMA_VERSION = "1.1"
 
 # MediaPipe hand model: 21 landmarks per hand, in this exact order.
 LANDMARK_NAMES: tuple[str, ...] = (
@@ -46,3 +47,17 @@ COLOR_AMBER = "#F59E0B"
 # on a live video background, unlike the brand blue.
 BGR_LEFT_HAND = (238, 211, 34)   # #22D3EE
 BGR_RIGHT_HAND = (11, 158, 245)  # #F59E0B
+
+# MediaPipe pose indices are anatomical; face mesh vertices use stable indices.
+POSE_LANDMARK_NAMES = (
+    "NOSE", "LEFT_EYE_INNER", "LEFT_EYE", "LEFT_EYE_OUTER",
+    "RIGHT_EYE_INNER", "RIGHT_EYE", "RIGHT_EYE_OUTER", "LEFT_EAR", "RIGHT_EAR",
+    "MOUTH_LEFT", "MOUTH_RIGHT", "LEFT_SHOULDER", "RIGHT_SHOULDER",
+    "LEFT_ELBOW", "RIGHT_ELBOW", "LEFT_WRIST", "RIGHT_WRIST",
+    "LEFT_PINKY", "RIGHT_PINKY", "LEFT_INDEX", "RIGHT_INDEX",
+    "LEFT_THUMB", "RIGHT_THUMB", "LEFT_HIP", "RIGHT_HIP", "LEFT_KNEE", "RIGHT_KNEE",
+    "LEFT_ANKLE", "RIGHT_ANKLE", "LEFT_HEEL", "RIGHT_HEEL",
+    "LEFT_FOOT_INDEX", "RIGHT_FOOT_INDEX",
+)
+FACE_LANDMARK_NAMES = tuple(f"FACE_{index:03d}" for index in range(478))
+MAX_FACES = 4

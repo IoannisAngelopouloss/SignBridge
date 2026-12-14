@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import threading
 import time
+from contextlib import ExitStack
 
 import cv2
 from PySide6.QtCore import QThread, Signal
@@ -20,13 +21,16 @@ from signbridge.camera.screen_capture import (
 from signbridge.core.config import AppConfig
 from signbridge.core.model_assets import download_model, is_current_model
 from signbridge.utils.logger import get_logger
-from signbridge.vision.drawing import draw_hands
+from signbridge.vision.drawing import draw_landmarks
+from signbridge.vision.face_tracker import FaceTracker
 from signbridge.vision.hand_tracker import (
     HandTracker,
     ModelNotFoundError,
     model_missing_message,
 )
 from signbridge.vision.landmarks import FrameData
+from signbridge.vision.pose_tracker import PoseTracker
+from signbridge.vision.video_tracker import video_image
 
 log = get_logger(__name__)
 
@@ -38,15 +42,14 @@ class CameraWorker(QThread):
     """Runs the capture/detection loop until interrupted.
 
     Signals (all delivered to the GUI thread):
-        frame_ready(QImage, FrameData): annotated frame and its landmarks, *throttled*: a new image is sent
-            only after the GUI calls :meth:`frame_consumed`, so a slow GUI
-            drops display frames instead of building up a queue.
-        result_ready(FrameData): landmarks for *every* processed frame (small,
-            so recording never misses frames).
+        frame_ready(QImage, FrameData): annotated frame and its landmarks. A new
+            image is sent only after the GUI calls :meth:`frame_consumed`.
+        result_ready(FrameData): landmarks for every processed frame, for recording.
         stats_ready(float, int, int): FPS, frame width, frame height.
         camera_started(int, int): actual resolution once capture is live.
         camera_error(str): human-readable fatal error; the thread then exits.
         source_ended(): the shared screen or window closed; the thread then exits.
+        models_unavailable(tuple): names of optional trackers without model files.
     """
 
     frame_ready = Signal(QImage, object)
@@ -55,6 +58,7 @@ class CameraWorker(QThread):
     camera_started = Signal(int, int)
     camera_error = Signal(str)
     source_ended = Signal()
+    models_unavailable = Signal(object)
 
     def __init__(self, config: AppConfig, parent=None, *, screen: ScreenSource | None = None) -> None:
         super().__init__(parent)
@@ -76,35 +80,44 @@ class CameraWorker(QThread):
 
     def run(self) -> None:  # noqa: D401 - QThread entry point
         cfg = self._config
-        source: CameraManager | ScreenSource | None = None
-        tracker: HandTracker | None = None
         try:
-            model_path = cfg.model_path
-            if cfg.can_download_model:
-                try:
-                    if not is_current_model(model_path):
-                        download_model(model_path, cancelled=self.isInterruptionRequested)
-                except (OSError, RuntimeError) as exc:
-                    if self.isInterruptionRequested():
-                        return
-                    raise ModelNotFoundError(
-                        f"Could not download the hand model: {exc}\n\n"
-                        "Check your internet connection and start capture again to retry."
-                    ) from exc
-            elif not model_path.is_file():
-                raise ModelNotFoundError(model_missing_message(model_path))
-            if self.isInterruptionRequested():
-                return
-            source = self._screen or CameraManager(cfg.camera_index, cfg.frame_width, cfg.frame_height)
-            source.open()
-            if self.isInterruptionRequested():
-                return
-            tracker = HandTracker(cfg)
-            width, height = source.resolution
-            announced = width > 0 and height > 0
-            if announced:
-                self.camera_started.emit(width, height)
-            self._loop(source, tracker, announced)
+            with ExitStack() as resources:
+                model_path = cfg.model_path
+                if cfg.can_download_model:
+                    try:
+                        if not is_current_model(model_path):
+                            download_model(model_path, cancelled=self.isInterruptionRequested)
+                    except (OSError, RuntimeError) as exc:
+                        if self.isInterruptionRequested():
+                            return
+                        raise ModelNotFoundError(
+                            f"Could not download the hand model: {exc}\n\n"
+                            "Check your internet connection and start capture again to retry."
+                        ) from exc
+                elif not model_path.is_file():
+                    raise ModelNotFoundError(model_missing_message(model_path))
+                if self.isInterruptionRequested():
+                    return
+                source = self._screen or CameraManager(
+                    cfg.camera_index, cfg.frame_width, cfg.frame_height
+                )
+                resources.callback(source.release)
+                source.open()
+                if self.isInterruptionRequested():
+                    return
+                hand = resources.enter_context(HandTracker(cfg))
+                pose = resources.enter_context(PoseTracker(cfg)) if cfg.pose_model_path.is_file() else None
+                face = resources.enter_context(FaceTracker(cfg)) if cfg.face_model_path.is_file() else None
+                unavailable = tuple(name for name, tracker in (("Body", pose), ("Face", face))
+                                    if tracker is None)
+                if unavailable:
+                    log.warning("Landmark model missing: %s", ", ".join(unavailable))
+                    self.models_unavailable.emit(unavailable)
+                width, height = source.resolution
+                announced = width > 0 and height > 0
+                if announced:
+                    self.camera_started.emit(width, height)
+                self._loop(source, hand, pose, face, announced)
         except ScreenCaptureEnded:
             self.source_ended.emit()
         except (CameraError, ScreenCaptureError, ModelNotFoundError) as exc:
@@ -113,17 +126,11 @@ class CameraWorker(QThread):
         except Exception as exc:  # last-resort guard: never crash the GUI
             log.exception("Unexpected error in camera worker")
             self.camera_error.emit(f"Unexpected error: {exc}")
-        finally:
-            try:
-                if source is not None:
-                    source.release()
-            finally:
-                if tracker is not None:
-                    tracker.close()
 
-    def _loop(self, source: CameraManager | ScreenSource, tracker: HandTracker,
-              announced: bool) -> None:
+    def _loop(self, source: CameraManager | ScreenSource, hand: HandTracker,
+              pose: PoseTracker | None, face: FaceTracker | None, announced: bool) -> None:
         start = time.monotonic()
+        timestamp_ms = -1
         frame_number = 0
         failures = 0
         window_start = start
@@ -143,16 +150,22 @@ class CameraWorker(QThread):
                 self.camera_started.emit(frame.shape[1], frame.shape[0])
                 announced = True
 
-            timestamp_ms = int((time.monotonic() - start) * 1000)
-            hands = tracker.detect(frame, timestamp_ms)  # raw, unmirrored frame
+            timestamp_ms = max(timestamp_ms + 1, int((time.monotonic() - start) * 1000))
+            image = video_image(frame)
+            hands = hand.detect_image(image, timestamp_ms)
+            body = pose.detect_image(image, timestamp_ms) if pose else None
+            faces = face.detect_image(image, timestamp_ms) if face else ()
             frame_number += 1
-            result = FrameData(time.time(), frame_number, hands, frame.shape[1] / frame.shape[0])
+            result = FrameData(
+                time.time(), frame_number, hands, frame.shape[1] / frame.shape[0],
+                pose=body, faces=faces,
+            )
             self.result_ready.emit(result)
 
             if self._ui_ready.is_set():
                 self._ui_ready.clear()
                 display = cv2.flip(frame, 1) if self.mirror_display else frame
-                draw_hands(display, hands, mirror=self.mirror_display)
+                draw_landmarks(display, result, mirror=self.mirror_display)
                 self.frame_ready.emit(self._to_qimage(display), result)
 
             window_frames += 1

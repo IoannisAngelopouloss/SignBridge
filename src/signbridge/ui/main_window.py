@@ -121,9 +121,9 @@ class MainWindow(QMainWindow):
         left_layout.setSpacing(12)
         heading = QVBoxLayout()
         heading.setSpacing(4)
-        self.workspace_title = QLabel("Hand tracking")
+        self.workspace_title = QLabel("Landmark tracking")
         self.workspace_title.setObjectName("workspaceTitle")
-        self.workspace_subtitle = QLabel("Capture and inspect 21 landmarks per hand")
+        self.workspace_subtitle = QLabel("Inspect hand, body and face landmarks")
         self.workspace_subtitle.setProperty("role", "secondary")
         heading.addWidget(self.workspace_title)
         heading.addWidget(self.workspace_subtitle)
@@ -254,8 +254,8 @@ class MainWindow(QMainWindow):
         else:
             self.recording_panel.setVisible(True)
             self.train_panel.setVisible(False)
-            self.workspace_title.setText("Hand tracking")
-            self.workspace_subtitle.setText("Capture and inspect 21 landmarks per hand")
+            self.workspace_title.setText("Landmark tracking")
+            self.workspace_subtitle.setText("Inspect hand, body and face landmarks")
         self._update_pose_label()
         self._refresh_buttons()
 
@@ -300,6 +300,7 @@ class MainWindow(QMainWindow):
         worker.stats_ready.connect(self.status_panel.update_stats)
         worker.camera_error.connect(self._on_camera_error)
         worker.source_ended.connect(self._on_source_ended)
+        worker.models_unavailable.connect(self.landmark_panel.set_unavailable_models)
         worker.finished.connect(self._on_worker_finished)
         self._worker = worker
         status = (f"{self._source_name()}: starting…" if self.config.model_path.is_file()
@@ -558,6 +559,11 @@ class MainWindow(QMainWindow):
             "coordinates": "normalised [0,1], unmirrored source image; "
                            "handedness = subject's own hand",
             "model": cfg.model_path.name,
+            "pose_model": cfg.pose_model_path.name if cfg.pose_model_path.is_file() else None,
+            "face_model": cfg.face_model_path.name if cfg.face_model_path.is_file() else None,
+            "max_faces": cfg.max_faces,
+            "min_pose_detection_confidence": cfg.min_pose_detection_confidence,
+            "min_face_detection_confidence": cfg.min_face_detection_confidence,
             "max_hands": cfg.max_hands,
             "min_detection_confidence": cfg.min_detection_confidence,
             "min_presence_confidence": cfg.min_presence_confidence,
@@ -590,7 +596,8 @@ class MainWindow(QMainWindow):
 
     def _on_recording_auto_stopped(self) -> None:
         self._unsaved = True
-        self.statusBar().showMessage("Recording stopped: frame limit reached. Export your data.")
+        limit = "landmark" if self.recorder.point_limit_reached else "frame"
+        self.statusBar().showMessage(f"Recording stopped: {limit} limit reached. Export your data.")
         self._refresh_buttons()
 
     def export(self, fmt: str) -> Path | None:

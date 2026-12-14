@@ -23,10 +23,9 @@ analysis = Analysis(
             str(root / 'src' / 'signbridge' / 'ui' / 'assets'),
             'signbridge/ui/assets',
         ),
-        (
-            str(root / 'assets' / 'models' / 'hand_landmarker.task'),
-            'assets/models',
-        ),
+    ] + [
+        (str(root / 'assets' / 'models' / filename), 'assets/models')
+        for filename in ('hand_landmarker.task', 'pose_landmarker_lite.task', 'face_landmarker.task')
     ],
     excludes=['pytest', '_pytest'],
 )
@@ -60,6 +59,6 @@ if sys.platform == 'darwin':
         bundle_identifier='org.signbridge.app',
         info_plist={
             'NSCameraUsageDescription':
-                'SignBridge uses your camera to track hand movements.'
+                'SignBridge uses your camera to track hand, body and facial movements.'
         },
     )

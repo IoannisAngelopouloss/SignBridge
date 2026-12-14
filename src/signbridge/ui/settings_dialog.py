@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
 )
 
 from signbridge.core.config import AppConfig
+from signbridge.core.constants import MAX_FACES
 
 RESOLUTIONS = ((640, 480), (1280, 720), (1920, 1080))
 FIELD_WIDTH = 168
@@ -58,6 +59,11 @@ class SettingsDialog(QDialog):
         self.hands.setRange(1, 2)
         self.hands.setValue(config.max_hands)
         self.detect = _conf_spin(config.min_detection_confidence)
+        self.faces = QSpinBox()
+        self.faces.setRange(1, MAX_FACES)
+        self.faces.setValue(config.max_faces)
+        self.pose_detect = _conf_spin(config.min_pose_detection_confidence)
+        self.face_detect = _conf_spin(config.min_face_detection_confidence)
         self.presence = _conf_spin(config.min_presence_confidence)
         self.tracking = _conf_spin(config.min_tracking_confidence)
         self.resolution = QComboBox()
@@ -70,10 +76,11 @@ class SettingsDialog(QDialog):
         self.resolution.setCurrentIndex(self._sizes.index(current))
         self.mirror = QCheckBox("Mirror the preview (selfie view)")
         self.mirror.setChecked(config.mirror_display)
-        self.empty = QCheckBox("Record frames without hands")
+        self.empty = QCheckBox("Record frames without landmarks")
         self.empty.setChecked(config.record_empty_frames)
 
-        for control in (self.camera, self.hands, self.detect, self.presence, self.tracking):
+        for control in (self.camera, self.hands, self.detect, self.faces, self.pose_detect,
+                        self.face_detect, self.presence, self.tracking):
             control.setFixedWidth(FIELD_WIDTH)
             control.setProperty("role", "figure")
         self.resolution.setFixedWidth(FIELD_WIDTH)
@@ -81,7 +88,7 @@ class SettingsDialog(QDialog):
         form = QFormLayout()
         form.setContentsMargins(0, 0, 0, 0)
         form.setHorizontalSpacing(24)
-        form.setVerticalSpacing(12)
+        form.setVerticalSpacing(8)
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.FieldsStayAtSizeHint)
         form.addRow(_section_title("Camera"))
         form.addRow(_row_label("Camera index"), self.camera)
@@ -90,9 +97,12 @@ class SettingsDialog(QDialog):
         form.addRow(_rule())
         form.addRow(_section_title("Detection"))
         form.addRow(_row_label("Maximum hands"), self.hands)
-        form.addRow(_row_label("Detection confidence"), self.detect)
-        form.addRow(_row_label("Presence confidence"), self.presence)
-        form.addRow(_row_label("Tracking confidence"), self.tracking)
+        form.addRow(_row_label("Hand detection threshold"), self.detect)
+        form.addRow(_row_label("Body detection threshold"), self.pose_detect)
+        form.addRow(_row_label("Face detection threshold"), self.face_detect)
+        form.addRow(_row_label("Maximum faces"), self.faces)
+        form.addRow(_row_label("Presence threshold"), self.presence)
+        form.addRow(_row_label("Tracking threshold"), self.tracking)
         form.addRow(_rule())
         form.addRow(_section_title("Recording"))
         form.addRow(self.empty)
@@ -138,6 +148,9 @@ class SettingsDialog(QDialog):
             self._config,
             camera_index=self.camera.value(), max_hands=self.hands.value(),
             min_detection_confidence=self.detect.value(),
+            max_faces=self.faces.value(),
+            min_pose_detection_confidence=self.pose_detect.value(),
+            min_face_detection_confidence=self.face_detect.value(),
             min_presence_confidence=self.presence.value(),
             min_tracking_confidence=self.tracking.value(),
             frame_width=width, frame_height=height,

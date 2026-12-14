@@ -39,16 +39,23 @@ def main(argv: list[str] | None = None) -> int:
     window = MainWindow(config)
     window.show()
     if smoke_test:
+        from contextlib import ExitStack
+
         import numpy as np
 
+        from signbridge.vision.face_tracker import FaceTracker
         from signbridge.vision.hand_tracker import HandTracker
+        from signbridge.vision.pose_tracker import PoseTracker
+        from signbridge.vision.video_tracker import video_image
 
         app.processEvents()
-        tracker = HandTracker(config)
+        image = video_image(np.zeros((64, 64, 3), dtype=np.uint8))
         try:
-            tracker.detect(np.zeros((64, 64, 3), dtype=np.uint8), 0)
+            with ExitStack() as resources:
+                for tracker_type in (HandTracker, PoseTracker, FaceTracker):
+                    tracker = resources.enter_context(tracker_type(config))
+                    tracker.detect_image(image, 0)
         finally:
-            tracker.close()
             window.close()
         return 0
     log.info("SignBridge started")
