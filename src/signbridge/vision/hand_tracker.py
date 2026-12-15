@@ -7,6 +7,7 @@ from pathlib import Path
 from mediapipe.tasks.python import BaseOptions, vision
 
 from signbridge.core.config import IS_PACKAGED, AppConfig
+from signbridge.core.constants import NUM_LANDMARKS
 from signbridge.utils.logger import get_logger
 from signbridge.vision.landmarks import HandData, Landmark
 from signbridge.vision.video_tracker import VideoTracker
@@ -55,8 +56,12 @@ class HandTracker(VideoTracker[tuple[HandData, ...]]):
     @staticmethod
     def _convert(result: vision.HandLandmarkerResult) -> tuple[HandData, ...]:
         hands: list[HandData] = []
-        for lms, handed in zip(result.hand_landmarks, result.handedness):
-            best = handed[0]
+        for lms, handed in zip(result.hand_landmarks or (), result.handedness or ()):
+            if len(lms) != NUM_LANDMARKS or not handed:
+                continue
+            best = max(handed, key=lambda category: category.score)
+            if best.category_name not in ("Left", "Right"):
+                continue
             hands.append(HandData(
                 handedness=best.category_name,
                 confidence=float(best.score),

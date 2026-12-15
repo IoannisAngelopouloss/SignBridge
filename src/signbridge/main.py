@@ -45,16 +45,20 @@ def main(argv: list[str] | None = None) -> int:
 
         from signbridge.vision.face_tracker import FaceTracker
         from signbridge.vision.hand_tracker import HandTracker
+        from signbridge.vision.pipeline import TrackingPipeline
         from signbridge.vision.pose_tracker import PoseTracker
-        from signbridge.vision.video_tracker import video_image
 
         app.processEvents()
-        image = video_image(np.zeros((64, 64, 3), dtype=np.uint8))
+        image = np.zeros((64, 64, 3), dtype=np.uint8)
         try:
             with ExitStack() as resources:
-                for tracker_type in (HandTracker, PoseTracker, FaceTracker):
-                    tracker = resources.enter_context(tracker_type(config))
-                    tracker.detect_image(image, 0)
+                pipeline = TrackingPipeline(
+                    resources.enter_context(HandTracker(config)),
+                    resources.enter_context(PoseTracker(config)),
+                    resources.enter_context(FaceTracker(config)),
+                )
+                pipeline.process(image, 0, 0)
+                pipeline.process(image, 33, .033)
         finally:
             window.close()
         return 0

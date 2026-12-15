@@ -11,6 +11,7 @@ venv/
 .DS_Store
 docs/*
 !docs/architecture.md
+!docs/signing-sequences.md
 AGENTS.md
 
 # Downloaded model assets (fetched by scripts/setup_model.py)

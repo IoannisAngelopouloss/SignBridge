@@ -11,9 +11,9 @@ output in one direction, and sign recognition with text or speech output
 in the other.
 
 > SignBridge tracks hands, one body, and faces through a webcam or a shared
-> screen or window. It overlays landmarks in real time, records sessions, and
-> collects labeled samples in Train Mode. Track Mode can match static hand poses
-> against those examples and show the label in the preview.
+> screen or window. It overlays landmarks in real time and records labeled
+> signing sequences and static poses in Train Mode. Track Mode can match static
+> hand poses against the pose examples and show the label in the preview.
 
 ------------------------------------------------------------------------
 
@@ -23,7 +23,7 @@ in the other.
 -   **Language:** Python
 -   **Interface:** PySide6
 -   **Computer vision:** OpenCV and MediaPipe Tasks
--   **Data:** JSON and CSV landmark exports
+-   **Data:** JSON and CSV landmark exports; ZIP datasets with JSON Lines
 -   **Execution:** Local and offline after the model files are installed
 -   **Current focus:** Hand, body and face tracking and dataset collection
 
@@ -40,20 +40,24 @@ in the other.
 -   The inspector shows detection status, named coordinates, hand scores,
     and per-point body visibility and presence. Select a face and page to view
     coordinates, or select a blendshape to see its score.
--   Recording of landmark data with timestamps.
+-   Recording of synchronized landmark data with wall and monotonic capture timestamps
+    in signing sequences.
 -   **Track and Train modes:** switch workspaces without interrupting live
     capture or tracking.
 -   **Train Mode dataset collection:** capture the current one- or two-hand
     pose with any body and face data from the same frame. Assign one of
     24 uppercase Greek letters or a custom label and monitor per-label counts.
--   Persistent local working dataset, saved after every accepted label.
+-   **Signing sequences:** capture labeled motion with configurable sampling,
+    handle missed detections and pauses, and derive hand, body and facial
+    features. Browse, inspect, validate, delete or export the saved sequences.
+-   Persistent local datasets for static poses and signing sequences.
 -   JSON and CSV export for both landmark recordings and labeled training
     datasets.
 -   Background camera processing so the interface remains responsive.
 -   Camera and tracking settings, including camera index, maximum hands and faces,
     confidence thresholds, resolution and mirrored preview.
--   Local-first processing: raw webcam and screen video is not recorded
-    or stored by the application.
+-   Local processing. Signing sequences can optionally retain unmirrored JPEG
+    frames. Images are off by default, and exports omit them unless requested.
 
 ## Screenshots
 
@@ -97,6 +101,7 @@ src/signbridge/
 │   ├── hand_tracker.py     # Hand Landmarker
 │   ├── pose_tracker.py     # Pose Landmarker
 │   ├── face_tracker.py     # Face Landmarker
+│   ├── pipeline.py         # Runs all detectors on one image and capture timestamp
 │   ├── video_tracker.py    # Shared MediaPipe image and timestamp handling
 │   └── drawing.py          # Preview overlays
 ├── data/
@@ -104,6 +109,10 @@ src/signbridge/
 │   ├── recorder.py         # In-memory landmark recording
 │   ├── exporter.py         # JSON and CSV export
 │   ├── training_dataset.py # Labeled pose types and persistent store
+│   ├── sequence.py         # Signing sequence and raw frame schema
+│   ├── sequence_recorder.py # Bounded sampled capture and optional JPEG frames
+│   ├── sequence_store.py   # Persistent sequence storage, validation and ZIP export
+│   ├── preprocessing.py    # Motion and normalized feature extraction
 │   └── training_exporter.py # Training dataset JSON and CSV export
 ├── ui/                     # Main window, panels, settings and styles
 └── utils/
@@ -122,10 +131,10 @@ CameraManager or ScreenCapture / QtScreenCapture
 CameraWorker (background thread)
   |
   v
-HandTracker (MediaPipe)
+TrackingPipeline (MediaPipe hand, body and face)
   |
   v
-FrameData
+FrameData  --> Sequence recorder --> Local samples --> ZIP + features
   |------------------------------|
   v                              v
 Recorder / UI panels        Skeleton drawing
@@ -145,8 +154,8 @@ Recorder / UI panels        Skeleton drawing
     depend on Qt.
 -   **Responsive interface:** Preview updates can be throttled without
     intentionally dropping recorded frame results.
--   **Privacy-conscious collection:** Video is not saved; landmark
-    recording begins only when the user starts a recording.
+-   **Privacy-conscious collection:** Recording begins on request. Optional
+    sequence images are captured without overlays or audio.
 
 For more detail, see [`docs/architecture.md`](docs/architecture.md).
 
@@ -166,11 +175,9 @@ For more detail, see [`docs/architecture.md`](docs/architecture.md).
 
 ### 1. Clone the repository
 
-Replace the placeholder URL with the repository's actual GitHub URL.
-
 ``` bash
-git clone https://github.com/<your-username>/signbridge.git
-cd signbridge
+git clone --branch dev https://github.com/SignBridge-org/SignBridge.git
+cd SignBridge
 ```
 
 ### 2. Create and activate a virtual environment
@@ -195,6 +202,9 @@ py -3.12 -m venv .venv
 python -m pip install --upgrade pip
 pip install -e ".[dev]"
 ```
+
+The sequence pipeline uses the existing MediaPipe Tasks, OpenCV, NumPy and
+PySide6 dependencies; JSON Lines and ZIP use the Python standard library.
 
 ### 4. Download the tracking models
 
@@ -284,14 +294,23 @@ all three real detectors on a blank frame without opening a camera.
      poses only match samples saved with the same hand. Importing uses
     the file for the current session without changing the saved Train dataset.
 
+To collect motion in **Train Mode**, open **Signing sequences…** while
+capture is live. Enter a sign label, choose how often to keep frames and when
+to break motion across pauses, then select **Start sequence**. Perform one sign
+and select **Stop and save**. The dialog lists saved samples and offers
+**Inspect**, **Validate**, **Delete…**, and **Export ZIP…**. You can reopen it
+without a camera to manage existing samples. See the [sequence format and
+feature reference](docs/signing-sequences.md) for export and preprocessing details.
+
 The application releases the webcam and stops screen capture when capture is
 stopped or the window closes. If there is unexported recording data, the
 application asks before quitting.
 
 ## Landmark data and exports
 
-SignBridge exports landmark recordings and labeled training datasets in
-JSON and CSV formats.
+SignBridge exports Track recordings and labeled static poses in JSON and CSV
+formats. Signing sequence ZIPs contain original landmarks, quality summaries
+and derived motion features; they can also include optional JPEG frames.
 
 -   **Track JSON** preserves session metadata and timestamps, including
     frames without detections. Frames can also contain body landmarks, optional
@@ -329,12 +348,11 @@ without permission.
 
 ## Privacy and limitations
 
-SignBridge is designed to process camera and screen frames locally. It
-does not record or store raw video. Track Mode records landmark sessions
-only after the user starts recording. Train Mode stores a current landmark
-pose only after the user confirms a non-empty label, and persists that
-labeled sample locally. Exported datasets remain sensitive even though no
-raw video is included.
+SignBridge processes camera and screen frames locally. Track mode and static
+pose collection store only landmarks. When enabled for a signing sequence,
+unmirrored source frames are stored locally as JPEGs at the selected sampling
+rate. No audio is recorded. An export includes those images only if explicitly
+selected. Exported landmarks and images can both contain personal data.
 
 Current limitations include:
 
@@ -347,6 +365,10 @@ Current limitations include:
     into Greek sentences.
 -   **Hands-only matching:** the application captures body and face signals,
     but static pose matching still uses hand landmarks.
+-   **Single signer for motion features:** all detected faces are preserved in
+    the raw landmarks, but facial motion features are computed only when
+    exactly one face is visible. Blendshapes describe model coefficients and
+    do not establish facial expression semantics or grammatical meaning.
 -   **Detection scores:** MediaPipe Tasks does not expose a frame-level body
     or face detection score. The thresholds in Settings control detection;
     body visibility and presence are reported per landmark when available.
@@ -379,10 +401,9 @@ current release.
                           landmarks, live
                           coordinates and export
 
-  2                       Dataset collection,     In progress
-                          sign labels,            
-                          participant management, 
-                          consent and provenance  
+  2                       Labeled signing         Capture and export available;
+                          sequences and motion    participant management planned
+                          features
 
   3                       Initial                 Planned
                           machine-learning models 
@@ -393,8 +414,8 @@ current release.
                           recognition using       
                           temporal models         
 
-  5                       Full-body, pose and     Planned
-                          facial features         
+  5                       Use body and facial     Planned
+                          cues in recognition
 
   6                       GSL-aware translation   Planned
                           into Greek sentences    
