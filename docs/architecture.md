@@ -31,14 +31,16 @@ updates the selected body or face tab and shows at most 24 face points at a time
 All detected points are available for recording, including points omitted from
 the overlay.
 
-Train Mode's **Signing sequences** dialog uses a separate recorder from the
-legacy Track sessions and static pose dataset. The worker feeds it before
+Train Mode's **Signing sequences** dialog records motion independently of
+Track recordings and single-frame pose capture. The worker feeds it before
 drawing overlays. The recorder samples landmarks, notes interruptions between
 retained frames, and optionally encodes the same source frame as a JPEG. Its
 lock covers only capture state; the GUI can detach a recording while the
-camera is processing the next frame. The dialog saves, reads, validates and
-exports samples in a background thread. Motion features are calculated from
-the original points on export or via the Python preprocessing API.
+camera is processing the next frame. The dialog saves, reads, and validates
+sequences in a background thread. The Train table summarizes both sample
+types, and its ZIP export packages them together in the background. Motion
+features are calculated from the original points on export or via the Python
+preprocessing API.
 See [signing sequences](signing-sequences.md) for the schema, limits, and
 feature definitions.
 

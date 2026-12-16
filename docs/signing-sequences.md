@@ -28,12 +28,18 @@ Linux. Each sample is committed as a directory only after all of its files
 have been written successfully. Deleting a sample removes only its local
 directory; copies in previous exports remain intact.
 
-**Export ZIP** creates an archive with a `manifest.json` and one directory
-per recording under `samples/<sequence_id>/`:
+The Train table counts each recording as one sequence alongside the pose
+counts for its label. **Clear dataset** removes both types of sample.
+**Export dataset ZIP** creates a single archive with the static pose dataset,
+a `manifest.json`, and one directory per recording under
+`samples/<sequence_id>/`. In Track, use **Import training data** to load the
+ZIP for the current session, including older sequence-only ZIPs. Live
+label matching uses static poses.
 
 | File | Contents |
 | --- | --- |
-| `manifest.json` | Schema version, dataset type, language, export timestamp, sample count, per-sample labels, image flags and quality reports. The `features` object records the feature version and hand, pose, face, blendshape and fingertip ordering. |
+| `manifest.json` | Schema version, dataset type, language, export timestamp, sequence count, per-sequence labels, image flags and quality reports. The `pose_dataset` field identifies the static pose file. The `features` object records the feature version and hand, pose, face, blendshape and fingertip ordering. |
+| `dataset.json` | Labeled static pose dataset in the same format as a Train JSON export. |
 | `metadata.json` | Sequence schema `1.0`, dataset type `gsl_signing_sequences`, sequence and capture IDs, UTC creation date, app version, language, sign label, source and capture settings, frame count, stride, gap threshold and image flag. |
 | `frames.jsonl` | One UTF-8 JSON object per retained frame. The order and precision of the original detections are preserved. |
 | `features.jsonl` | One derived feature object per retained frame, aligned by `frame_number`. Included by default in exports; the working dataset stores raw frames. |

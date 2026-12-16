@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
-import json
+from collections import Counter
+from collections.abc import Callable
 from datetime import datetime
+from html import escape
 from pathlib import Path
+from typing import Any
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QCloseEvent, QImage
@@ -22,11 +25,13 @@ from signbridge.core.constants import APP_NAME, APP_VERSION
 from signbridge.data.exporter import export_csv, export_json
 from signbridge.data.recorder import Recorder
 from signbridge.data.schemas import SessionMetadata
-from signbridge.data.sequence_store import SequenceStore
-from signbridge.data.training_dataset import TrainingDataset, TrainingDatasetStore
+from signbridge.data.sequence_store import SequenceCatalog, SequenceStore
+from signbridge.data.training_archive import ImportedTrainingDataset, load_training_dataset
+from signbridge.data.training_dataset import TrainingDatasetStore
 from signbridge.data.training_exporter import export_training_csv, export_training_json
 from signbridge.ui.camera_widget import CameraWidget
 from signbridge.ui.capture_dialog import CapturePickerDialog
+from signbridge.ui.dataset_job import DatasetJob
 from signbridge.ui.label_dialog import LabelPoseDialog
 from signbridge.ui.landmark_panel import LandmarkPanel
 from signbridge.ui.mode_selector import ModeSelector
@@ -75,8 +80,12 @@ class MainWindow(QMainWindow):
         self.recorder = Recorder(self.config.max_recording_frames, self.config.record_empty_frames)
         self.training_store = training_store or TrainingDatasetStore()
         self.sequence_store = sequence_store or SequenceStore()
+        self._sequence_catalog = self._read_sequence_catalog()
         self._sequence_dialog: SequenceDialog | None = None
         self._close_after_sequence = False
+        self._dataset_job: DatasetJob | None = None
+        self._close_after_dataset_job = False
+        self._imported_dataset: ImportedTrainingDataset | None = None
         self._imported_matcher: PoseMatcher | None = None
         self._worker: CameraWorker | None = None
         self._capture_live = False
@@ -141,6 +150,11 @@ class MainWindow(QMainWindow):
         self.recording_panel = RecordingPanel()
         self.import_training_btn = QPushButton("Import training data")
         self.import_training_btn.clicked.connect(self.import_training_dataset)
+        self.import_summary = QLabel()
+        self.import_summary.setTextFormat(Qt.TextFormat.PlainText)
+        self.import_summary.setWordWrap(True)
+        self.import_summary.setProperty("role", "muted")
+        self.import_summary.hide()
         self.train_panel = TrainPanel()
         self.landmark_panel = LandmarkPanel()
         side = QWidget()
@@ -150,6 +164,7 @@ class MainWindow(QMainWindow):
         side_layout.setSpacing(12)
         side_layout.addWidget(self.status_panel)
         side_layout.addWidget(self.import_training_btn)
+        side_layout.addWidget(self.import_summary)
         side_layout.addWidget(self.recording_panel)
         side_layout.addWidget(self.train_panel)
         side_layout.addWidget(self.landmark_panel, 1)
@@ -187,6 +202,7 @@ class MainWindow(QMainWindow):
         self.train_panel.capture_requested.connect(self._capture_training_pose)
         self.train_panel.export_json_requested.connect(lambda: self.export_training_dataset("json"))
         self.train_panel.export_csv_requested.connect(lambda: self.export_training_dataset("csv"))
+        self.train_panel.export_zip_requested.connect(lambda: self.export_training_dataset("zip"))
         self.train_panel.clear_requested.connect(self.clear_training_dataset)
         self.train_panel.sequences_requested.connect(self.open_sequences)
         self._refresh_dataset_summary()
@@ -223,7 +239,7 @@ class MainWindow(QMainWindow):
         self.recording_panel.update_state(
             camera_on=self._capture_live, recording=self.recorder.is_recording,
             has_data=self.recorder.frame_count > 0)
-        self.train_panel.set_export_enabled(self.training_store.sample_count > 0)
+        self._refresh_dataset_actions()
         self._refresh_train_capture_state()
 
     def _refresh_train_capture_state(self) -> None:
@@ -251,13 +267,14 @@ class MainWindow(QMainWindow):
 
     def _on_mode_changed(self, mode: str) -> None:
         self.import_training_btn.setVisible(mode == "track")
+        self.import_summary.setVisible(mode == "track" and self._imported_dataset is not None)
         if mode == "train":
             if self.recorder.is_recording:
                 self.stop_recording()
             self.recording_panel.setVisible(False)
             self.train_panel.setVisible(True)
             self.workspace_title.setText("Training dataset")
-            self.workspace_subtitle.setText("Capture current hand poses and assign Greek labels")
+            self.workspace_subtitle.setText("Collect labeled hand poses and signing sequences")
         else:
             self.recording_panel.setVisible(True)
             self.train_panel.setVisible(False)
@@ -449,25 +466,40 @@ class MainWindow(QMainWindow):
         self.camera_widget.set_pose_label(label)
 
     def import_training_dataset(self) -> None:
+        if self._dataset_job is not None:
+            return
         path, _ = QFileDialog.getOpenFileName(
-            self, "Import training data", str(DEFAULT_EXPORT_DIR), "Train datasets (*.json)")
+            self, "Import training data", str(DEFAULT_EXPORT_DIR), "Train datasets (*.zip *.json)")
         if not path:
             return
-        try:
-            dataset = TrainingDataset.from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
-            if not dataset.samples:
-                raise ValueError("The dataset contains no labeled poses")
-            matcher = PoseMatcher(dataset)
-            if not matcher.has_usable_poses:
+
+        def load() -> tuple[ImportedTrainingDataset, PoseMatcher]:
+            dataset = load_training_dataset(Path(path))
+            matcher = PoseMatcher(dataset.poses)
+            if not dataset.sequences and not matcher.has_usable_poses:
                 raise ValueError("The dataset contains no usable hand poses")
-        except (OSError, ValueError, OverflowError, RecursionError) as exc:
-            QMessageBox.warning(self, "Import failed", f"Could not load the training data:\n{exc}")
-            return
-        self._imported_matcher = matcher
-        self._update_pose_label()
-        self.import_training_btn.setToolTip(f"Using {Path(path).name} for this session")
-        self.statusBar().showMessage(
-            f"Imported {dataset.sample_count} training samples from {Path(path).name}")
+            return dataset, matcher
+
+        def imported(result: tuple[ImportedTrainingDataset, PoseMatcher]) -> None:
+            dataset, matcher = result
+            self._imported_dataset = dataset
+            self._imported_matcher = matcher
+            self._update_pose_label()
+            name = Path(path).name
+            counts = f"Poses: {dataset.poses.sample_count} · Sequences: {len(dataset.sequences)}"
+            self.import_summary.setText(f"{name}\n{counts}")
+            labels = Counter(sequence.info.options.label for sequence in dataset.sequences)
+            details = ["Using this dataset for the current Track session."]
+            if labels:
+                details.extend(["Live matching uses static poses.", "Imported sequences:"])
+                details.extend(f"{label}: {count}" for label, count in sorted(labels.items())[:12])
+                if len(labels) > 12:
+                    details.append(f"…and {len(labels) - 12} more labels")
+            self.import_summary.setToolTip("<qt>" + "<br>".join(map(escape, details)) + "</qt>")
+            self.import_summary.setVisible(self.mode_selector.current_data() == "track")
+            self.statusBar().showMessage(f"Imported {name} · {counts}")
+
+        self._run_dataset_job("Importing training data…", "Import failed", load, imported)
 
     def _capture_training_pose(self) -> None:
         frame = self._latest_frame
@@ -501,14 +533,46 @@ class MainWindow(QMainWindow):
 
     def _refresh_dataset_summary(self) -> None:
         self._working_matcher = PoseMatcher(self.training_store.dataset)
+        self._set_sequence_catalog(self._sequence_catalog)
+
+    def _read_sequence_catalog(self) -> SequenceCatalog:
+        try:
+            return self.sequence_store.list_samples()
+        except OSError as exc:
+            log.warning("Could not read the sequence catalog: %s", exc)
+            return SequenceCatalog((), {self.sequence_store.root.name: str(exc)})
+
+    def _set_sequence_catalog(self, catalog: SequenceCatalog) -> None:
+        self._sequence_catalog = catalog
+        counts = Counter(sample.options.label for sample in catalog.samples)
         self.train_panel.set_dataset_summary(
-            self.training_store.class_counts, self.training_store.sample_count)
-        self.train_panel.set_export_enabled(self.training_store.sample_count > 0)
+            self.training_store.class_counts, self.training_store.sample_count + len(catalog.samples), counts)
+        self.train_panel.set_sequence_count(len(catalog.samples))
+        self.train_panel.count_table.setToolTip(
+            "Some sequences could not be read. Open Signing sequences and select Validate for details."
+            if catalog.issues else "")
+        self._refresh_dataset_actions()
+
+    def _refresh_dataset_actions(self) -> None:
+        catalog = self._sequence_catalog
+        idle = self._dataset_job is None
+        has_samples = bool(self.training_store.sample_count or catalog.samples)
+        self.train_panel.set_export_enabled(
+            idle and has_samples,
+            needs_zip=bool(catalog.samples or catalog.issues),
+            has_saved_images=any(sample.options.keep_images for sample in catalog.samples),
+        )
+        self.train_panel.sequences_btn.setEnabled(idle)
+        self.train_panel.clear_btn.setEnabled(
+            idle and bool(has_samples or catalog.issues or self.training_store.working_file_exists))
+        self.import_training_btn.setEnabled(idle)
 
     def open_sequences(self) -> None:
+        if self._dataset_job is not None:
+            return
         if self._sequence_dialog is None:
             dialog = SequenceDialog(self.sequence_store, self)
-            dialog.count_changed.connect(self.train_panel.set_sequence_count)
+            dialog.catalog_changed.connect(self._set_sequence_catalog)
             dialog.operation_finished.connect(self._on_sequence_operation_finished)
             self._sequence_dialog = dialog
         self._sync_sequence_source()
@@ -545,40 +609,109 @@ class MainWindow(QMainWindow):
         elif not dialog.isVisible() and dialog.status.text():
             self.statusBar().showMessage(dialog.status.text())
 
+    def _run_dataset_job(
+        self, message: str, error_title: str, work: Callable[[], Any], success: Callable[[Any], None],
+    ) -> None:
+        job = DatasetJob(work, self)
+        self._dataset_job = job
+        dialog = self._sequence_dialog
+        if dialog is not None:
+            dialog.setEnabled(False)
+        self._refresh_dataset_actions()
+        self.statusBar().showMessage(message)
+
+        def finished() -> None:
+            self._dataset_job = None
+            if dialog is not None:
+                dialog.setEnabled(True)
+            self._refresh_dataset_actions()
+            if job.error is not None:
+                self.statusBar().showMessage(error_title)
+                QMessageBox.warning(self, error_title, job.error)
+            else:
+                success(job.result)
+            job.deleteLater()
+            if self._close_after_dataset_job:
+                self._close_after_dataset_job = False
+                self.close()
+
+        job.finished.connect(finished, Qt.ConnectionType.QueuedConnection)
+        job.start()
+
+    def _dataset_ready_to_change(self) -> bool:
+        if self._dataset_job is not None:
+            return False
+        dialog = self._sequence_dialog
+        if dialog is not None and (dialog.busy or dialog.recording or dialog.unsaved):
+            self.statusBar().showMessage("Finish saving or discard the current sequence first.")
+            return False
+        return True
+
     def export_training_dataset(self, fmt: str) -> Path | None:
-        if self.training_store.sample_count == 0:
+        if not self._dataset_ready_to_change():
             return None
-        DEFAULT_EXPORT_DIR.mkdir(parents=True, exist_ok=True)
+        catalog = self._read_sequence_catalog()
+        self._set_sequence_catalog(catalog)
+        if fmt != "zip" and (catalog.samples or catalog.issues):
+            fmt = "zip"
+        total = self.training_store.sample_count + len(catalog.samples)
+        if not total:
+            return None
+        if self.training_store.load_error is not None and self.training_store.working_file_exists:
+            QMessageBox.warning(self, "Export failed", "The saved pose dataset could not be read.")
+            return None
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        suggested = str(DEFAULT_EXPORT_DIR / f"signbridge_gsl_alphabet_{stamp}.{fmt}")
+        suggested = str(DEFAULT_EXPORT_DIR / f"signbridge_training_{stamp}.{fmt}")
         path, _ = QFileDialog.getSaveFileName(
             self, f"Export training dataset {fmt.upper()}", suggested,
             f"{fmt.upper()} files (*.{fmt})")
         if not path:
             return None
+        destination = Path(path)
+        if destination.suffix.lower() != f".{fmt}":
+            destination = destination.with_name(destination.name + f".{fmt}")
+        dataset = self.training_store.dataset
+
+        def exported(output: Path) -> None:
+            self.statusBar().showMessage(f"Exported {total} training samples to {output}")
+
         try:
+            resolved = destination.resolve()
+            if (resolved == self.training_store.path.resolve()
+                    or resolved.is_relative_to(self.sequence_store.root.resolve())):
+                raise ValueError("Choose an export destination outside the working dataset")
+            if fmt == "zip":
+                include_images = self.train_panel.include_images.isChecked()
+                self._run_dataset_job(
+                    "Exporting training dataset…", "Export failed",
+                    lambda: self.sequence_store.export(
+                        destination, poses=dataset, include_images=include_images),
+                    exported,
+                )
+                return None
             if fmt == "json":
-                output = export_training_json(self.training_store.dataset, path)
+                output = export_training_json(dataset, destination)
             elif fmt == "csv":
-                output = export_training_csv(self.training_store.dataset, path)
+                output = export_training_csv(dataset, destination)
             else:
                 raise ValueError(f"Unsupported training dataset format: {fmt}")
         except (OSError, ValueError) as exc:
             log.exception("Training dataset export failed")
             QMessageBox.critical(self, "Export failed", str(exc))
             return None
-        self.statusBar().showMessage(
-            f"Exported {self.training_store.sample_count} training samples to {output}")
+        exported(output)
         return output
 
     def clear_training_dataset(self) -> None:
-        sample_count = self.training_store.sample_count
-        if sample_count == 0 and not self.training_store.working_file_exists:
+        if not self._dataset_ready_to_change():
             return
-        if sample_count:
-            message = f"Remove all {sample_count} captured training samples?"
-        else:
-            message = "Remove the unreadable training dataset file?"
+        catalog = self._read_sequence_catalog()
+        pose_count = self.training_store.sample_count
+        sequence_count = len(catalog.samples)
+        if not (pose_count or sequence_count or catalog.issues or self.training_store.working_file_exists):
+            return
+        message = (f"Remove the entire training dataset ({pose_count} poses, "
+                   f"{sequence_count} sequences) and any saved sequence images?")
         answer = QMessageBox.question(
             self,
             "Clear training dataset",
@@ -589,13 +722,18 @@ class MainWindow(QMainWindow):
         if answer != QMessageBox.StandardButton.Yes:
             return
         try:
+            self.sequence_store.clear()
             self.training_store.clear()
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             log.exception("Could not clear training dataset")
             QMessageBox.critical(self, "Training dataset", f"Could not clear the dataset:\n{exc}")
-            return
-        self._refresh_dataset_summary()
-        self.statusBar().showMessage("Training dataset cleared")
+        else:
+            self.statusBar().showMessage("Training dataset cleared")
+        finally:
+            self._sequence_catalog = self._read_sequence_catalog()
+            self._refresh_dataset_summary()
+            if self._sequence_dialog is not None:
+                self._sequence_dialog.refresh_catalog()
 
     # ----------------------------------------------------------- recording
     def _session_metadata(self) -> SessionMetadata:
@@ -683,15 +821,24 @@ class MainWindow(QMainWindow):
         dialog = SettingsDialog(self.config, self)
         if dialog.exec():
             try:
-                self.config = dialog.result_config()
-                self.config.save()
+                config = dialog.result_config()
+                config.save()
             except (ValueError, OSError) as exc:
                 QMessageBox.warning(self, "Settings", f"Could not apply settings: {exc}")
                 return
-            self.statusBar().showMessage("Settings saved. They apply the next time capture starts.")
+            self.config = config
+            if self._worker is not None:
+                self._worker.set_landmark_overlay(config.show_landmark_overlay)
+                self._worker.set_hand_overlay_stabilization(config.stabilize_hand_overlay)
+            self.statusBar().showMessage("Settings saved. Camera and detection changes apply on restart.")
 
     # --------------------------------------------------------------- close
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt API
+        if self._dataset_job is not None:
+            self._close_after_dataset_job = True
+            self.statusBar().showMessage("Finishing training dataset work before closing…")
+            event.ignore()
+            return
         dialog = self._sequence_dialog
         if dialog is not None:
             dialog.finish_recording()

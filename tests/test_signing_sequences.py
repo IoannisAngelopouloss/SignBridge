@@ -14,6 +14,7 @@ from signbridge.data.preprocessing import TIPS, iter_features, quality
 from signbridge.data.sequence import LANGUAGE, RecordingOptions
 from signbridge.data.sequence_recorder import SequenceRecorder
 from signbridge.data.sequence_store import SequenceStore
+from signbridge.data.training_archive import load_training_dataset
 from signbridge.vision.landmarks import Blendshape, FaceData, Landmark, PoseData, PoseLandmark
 
 from tests.conftest import make_frame, make_hand
@@ -183,6 +184,9 @@ def test_store_roundtrip_export_and_delete_only_the_selected_sample(tmp_path):
         exported.extractall(tmp_path / "unpacked")
     restored = SequenceStore(tmp_path / "unpacked" / "samples")
     assert restored.load(info.sequence_id) == sample.sequence
+    imported = load_training_dataset(tmp_path / "with-images.zip")
+    assert not imported.poses.samples
+    assert {s.info.sequence_id: s for s in imported.sequences}[info.sequence_id] == sample.sequence
 
     with pytest.raises(ValueError, match="identifier"):
         store.delete("../working")

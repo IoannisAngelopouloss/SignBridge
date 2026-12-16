@@ -24,6 +24,14 @@ def frame_factory():
     return make_frame
 
 
+@pytest.fixture(autouse=True)
+def isolate_working_datasets(tmp_path, monkeypatch):
+    """Keep default UI stores away from the developer's saved training data."""
+    data_dir = tmp_path / "app-data"
+    monkeypatch.setattr("signbridge.data.training_dataset.user_data_dir", lambda: data_dir)
+    monkeypatch.setattr("signbridge.data.sequence_store.user_data_dir", lambda: data_dir)
+
+
 @pytest.fixture(scope="session", autouse=True)
 def qapp():
     """One QApplication for the whole test session (widgets need it)."""

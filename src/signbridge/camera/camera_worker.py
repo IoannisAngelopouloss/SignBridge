@@ -23,6 +23,7 @@ from signbridge.core.model_assets import download_model, is_current_model
 from signbridge.data.sequence_recorder import SequenceRecorder
 from signbridge.utils.logger import get_logger
 from signbridge.vision.drawing import draw_landmarks
+from signbridge.vision.hand_stabilizer import HandOverlayStabilizer
 from signbridge.vision.face_tracker import FaceTracker
 from signbridge.vision.hand_tracker import (
     HandTracker,
@@ -42,7 +43,7 @@ class CameraWorker(QThread):
     """Runs the capture/detection loop until interrupted.
 
     Signals (all delivered to the GUI thread):
-        frame_ready(QImage, FrameData): annotated frame and its landmarks. A new
+        frame_ready(QImage, FrameData): preview frame and its landmarks. A new
             image is sent only after the GUI calls :meth:`frame_consumed`.
         result_ready(FrameData): landmarks for every processed frame, for recording.
         stats_ready(float, int, int): FPS, frame width, frame height.
@@ -67,12 +68,29 @@ class CameraWorker(QThread):
         self._screen = screen
         self.sequence_recorder = SequenceRecorder()
         self.mirror_display = config.mirror_display and screen is None
+        self._show_landmark_overlay = threading.Event()
+        self.set_landmark_overlay(config.show_landmark_overlay)
+        self._stabilize_hand_overlay = threading.Event()
+        self.set_hand_overlay_stabilization(config.stabilize_hand_overlay)
         self._ui_ready = threading.Event()
         self._ui_ready.set()
 
     def frame_consumed(self) -> None:
         """Called by the GUI after it has displayed the last image."""
         self._ui_ready.set()
+
+    def set_landmark_overlay(self, visible: bool) -> None:
+        """Enable or disable preview drawing without interrupting capture."""
+        if visible:
+            self._show_landmark_overlay.set()
+        else:
+            self._show_landmark_overlay.clear()
+
+    def set_hand_overlay_stabilization(self, enabled: bool) -> None:
+        if enabled:
+            self._stabilize_hand_overlay.set()
+        else:
+            self._stabilize_hand_overlay.clear()
 
     @property
     def config(self) -> AppConfig:
@@ -137,6 +155,7 @@ class CameraWorker(QThread):
               pose: PoseTracker | None, face: FaceTracker | None, announced: bool) -> None:
         start = time.monotonic()
         pipeline = TrackingPipeline(hand, pose, face)
+        stabilizer = HandOverlayStabilizer()
         failures = 0
         window_start = start
         window_frames = 0
@@ -160,10 +179,18 @@ class CameraWorker(QThread):
                 self.sequence_ended.emit()
             self.result_ready.emit(result)
 
+            show_overlay = self._show_landmark_overlay.is_set()
+            overlay = result
+            if show_overlay and self._stabilize_hand_overlay.is_set():
+                overlay = stabilizer.update(result)
+            else:
+                stabilizer.reset()
+
             if self._ui_ready.is_set():
                 self._ui_ready.clear()
                 display = cv2.flip(frame, 1) if self.mirror_display else frame
-                draw_landmarks(display, result, mirror=self.mirror_display)
+                if show_overlay:
+                    draw_landmarks(display, overlay, mirror=self.mirror_display)
                 self.frame_ready.emit(self._to_qimage(display), result)
 
             window_frames += 1

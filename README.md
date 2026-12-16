@@ -12,8 +12,8 @@ in the other.
 
 > SignBridge tracks hands, one body, and faces through a webcam or a shared
 > screen or window. It overlays landmarks in real time and records labeled
-> signing sequences and static poses in Train Mode. Track Mode can match static
-> hand poses against the pose examples and show the label in the preview.
+> signing sequences and static poses in one Train dataset. Track Mode can
+> import the dataset ZIP and match static hand poses in the preview.
 
 ------------------------------------------------------------------------
 
@@ -49,10 +49,10 @@ in the other.
     24 uppercase Greek letters or a custom label and monitor per-label counts.
 -   **Signing sequences:** capture labeled motion with configurable sampling,
     handle missed detections and pauses, and derive hand, body and facial
-    features. Browse, inspect, validate, delete or export the saved sequences.
--   Persistent local datasets for static poses and signing sequences.
--   JSON and CSV export for both landmark recordings and labeled training
-    datasets.
+    features. Inspect, validate, or delete saved sequences.
+-   One Train dataset table for poses and signing sequences, with full ZIP
+    export and import in Track Mode.
+-   JSON and CSV export for landmark recordings and pose-only training datasets.
 -   Background camera processing so the interface remains responsive.
 -   Camera and tracking settings, including camera index, maximum hands and faces,
     confidence thresholds, resolution and mirrored preview.
@@ -279,25 +279,33 @@ all three real detectors on a blank frame without opening a camera.
 4.  Position the signer in frame, or select shared content with the signer visible.
 5.  Inspect the live overlay and the **Left Hand**, **Right Hand**, **Body**,
     and **Face** tabs. Settings lets you adjust the body and face detection
-    thresholds and track up to four faces. The default is one face.
+    thresholds and track up to four faces. The default is one face. To hide
+    the overlay during capture, turn off **Show landmarks on the preview**.
+    Detection and recording keep running. Try **Stabilize hand overlay** if
+    points jitter while your hand is still. See the [hand tracking benchmark](docs/hand-tracking-benchmark.md)
+    to compare sources and detection settings.
 6.  In **Track Mode**, select **Start recording** to record a landmark
     session. The same button stops recording.
 7.  In **Train Mode**, select **Capture current pose**, then choose a
     Greek letter or enter a custom label. Cancelling the label dialog
     discards the capture.
-8.  Export the Track session or the labeled Train dataset as JSON or CSV.
+8.  Export a Track recording as JSON or CSV. In Train, select
+    **Export dataset ZIP** to export the entire dataset. JSON and CSV are
+    also available when the Train dataset contains only poses.
 9.  Switch to **Track Mode** to match live poses against the saved Train
     dataset. To use a different dataset, select **Import training data**
-    and open a Train JSON export. The detected label appears on the camera
-    or screen preview and disappears when no pose matches. Importing uses
-    the file for the current session without changing the saved Train dataset.
+    and open a Train ZIP or pose JSON export. Track shows how many poses
+    and sequences it loaded. Live matching uses the pose examples and
+    shows the detected label in the preview. The import lasts for the
+    current session and leaves the saved Train dataset unchanged.
 
 To collect motion in **Train Mode**, open **Signing sequences…** while
 capture is live. Enter a sign label, choose how often to keep frames and when
 to break motion across pauses, then select **Start sequence**. Perform one sign
-and select **Stop and save**. The dialog lists saved samples and offers
-**Inspect**, **Validate**, **Delete…**, and **Export ZIP…**. You can reopen it
-without a camera to manage existing samples. See the [sequence format and
+and select **Stop and save**. Each recording counts as one sequence under
+its label in the Train dataset table. The dialog offers **Inspect**,
+**Validate**, and **Delete…**, and can be reopened without a camera.
+See the [sequence format and
 feature reference](docs/signing-sequences.md) for export and preprocessing details.
 
 The application releases the webcam and stops screen capture when capture is
@@ -306,9 +314,9 @@ application asks before quitting.
 
 ## Landmark data and exports
 
-SignBridge exports Track recordings and labeled static poses in JSON and CSV
-formats. Signing sequence ZIPs contain original landmarks, quality summaries
-and derived motion features; they can also include optional JPEG frames.
+Train dataset ZIPs contain the static pose data and the original landmarks,
+quality summaries, and derived motion features for all signing sequences.
+If you saved JPEGs, you can choose to include them in the ZIP.
 
 -   **Track JSON** preserves session metadata and timestamps, including
     frames without detections. Frames can also contain body landmarks, optional

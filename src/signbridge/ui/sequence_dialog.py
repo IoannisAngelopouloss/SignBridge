@@ -3,16 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QThread, QTimer, Qt, Signal
+from PySide6.QtCore import QTimer, Qt, Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
+    QCheckBox, QDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
     QListWidget, QListWidgetItem, QMessageBox, QPushButton, QSpinBox, QVBoxLayout, QWidget,
 )
 
-from signbridge.core.config import DEFAULT_EXPORT_DIR
 from signbridge.data.preprocessing import quality
 from signbridge.data.sequence import (
     MAX_GAP_MS, MAX_SAMPLE_STRIDE, MAX_SEQUENCE_FRAMES, CapturedSequence, MetadataValue, RecordingOptions,
@@ -20,31 +18,13 @@ from signbridge.data.sequence import (
 )
 from signbridge.data.sequence_recorder import SequenceRecorder
 from signbridge.data.sequence_store import SequenceCatalog, SequenceStore
-from signbridge.utils.logger import get_logger
+from signbridge.ui.dataset_job import DatasetJob
 
-log = get_logger(__name__)
 USER_ID = Qt.ItemDataRole.UserRole
 
 
-class _DatasetJob(QThread):
-    """Run one filesystem or preprocessing task, then hand the result to Qt."""
-
-    def __init__(self, work: Callable[[], Any], parent: QWidget) -> None:
-        super().__init__(parent)
-        self.work = work
-        self.result: Any = None
-        self.error: str | None = None
-
-    def run(self) -> None:
-        try:
-            self.result = self.work()
-        except Exception as exc:
-            self.error = str(exc) or type(exc).__name__
-            log.exception("Sequence dataset task failed")
-
-
 class SequenceDialog(QDialog):
-    count_changed = Signal(int)
+    catalog_changed = Signal(object)
     operation_finished = Signal()
 
     def __init__(self, store: SequenceStore, parent: QWidget | None = None) -> None:
@@ -56,7 +36,7 @@ class SequenceDialog(QDialog):
         self._max_frames = MAX_SEQUENCE_FRAMES
         self._pending: CapturedSequence | None = None
         self._catalog = SequenceCatalog((), {})
-        self._job: _DatasetJob | None = None
+        self._job: DatasetJob | None = None
         self._on_success: Callable[[Any], None] | None = None
         self.setWindowTitle("Signing sequences")
         self.resize(490, 530)
@@ -94,10 +74,8 @@ class SequenceDialog(QDialog):
         self.inspect = QPushButton("Inspect")
         self.delete = QPushButton("Delete…")
         self.validate = QPushButton("Validate")
-        self.export = QPushButton("Export ZIP…")
-        self.include_images = QCheckBox("Include saved images when exporting")
         actions = QHBoxLayout()
-        for button in (self.inspect, self.delete, self.validate, self.export):
+        for button in (self.inspect, self.delete, self.validate):
             actions.addWidget(button)
         self.status = QLabel()
         self.status.setTextFormat(Qt.TextFormat.PlainText)
@@ -110,10 +88,9 @@ class SequenceDialog(QDialog):
         layout.addWidget(self.summary)
         layout.addWidget(self.samples, 1)
         layout.addLayout(actions)
-        layout.addWidget(self.include_images)
         layout.addWidget(self.status)
         for button in (self.record, self.retry, self.discard, self.inspect,
-                       self.delete, self.validate, self.export):
+                       self.delete, self.validate):
             button.setAutoDefault(False)
 
         self.record.clicked.connect(self._toggle_recording)
@@ -122,7 +99,6 @@ class SequenceDialog(QDialog):
         self.inspect.clicked.connect(self._inspect_sample)
         self.delete.clicked.connect(self._delete_sample)
         self.validate.clicked.connect(self._validate_dataset)
-        self.export.clicked.connect(self._export_dataset)
         self.samples.itemSelectionChanged.connect(self._refresh)
         self.label.textChanged.connect(self._refresh)
         self._timer = QTimer(self)
@@ -169,7 +145,7 @@ class SequenceDialog(QDialog):
             if info.sequence_id == previous:
                 self.samples.setCurrentItem(item)
         self.summary.setText(f"Saved sequences: {len(catalog.samples)}")
-        self.count_changed.emit(len(catalog.samples))
+        self.catalog_changed.emit(catalog)
         if catalog.issues:
             self.status.setText(f"{len(catalog.issues)} invalid dataset entries. Use Validate for details.")
 
@@ -190,8 +166,6 @@ class SequenceDialog(QDialog):
         self.inspect.setEnabled(ready and self._selected() is not None)
         self.delete.setEnabled(self.inspect.isEnabled())
         self.validate.setEnabled(ready)
-        self.export.setEnabled(ready and self.samples.count() > 0)
-        self.include_images.setEnabled(self.export.isEnabled())
         if not self.recording:
             self.progress.setText("Motion sampling ready." if self._source is not None
                                   else "Start camera or screen capture to record motion.")
@@ -306,26 +280,12 @@ class SequenceDialog(QDialog):
 
         self._run("Validating dataset…", work, self.status.setText)
 
-    def _export_dataset(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(
-            self, "Export signing sequences", str(DEFAULT_EXPORT_DIR / "signbridge_sequences.zip"),
-            "Dataset archive (*.zip)",
-        )
-        if path:
-            destination = Path(path)
-            if destination.suffix.lower() != ".zip":
-                destination = destination.with_name(destination.name + ".zip")
-            include_images = self.include_images.isChecked()
-            self._run("Exporting sequences and motion features…",
-                      lambda: self.store.export(destination, include_images=include_images),
-                      lambda result: self.status.setText(f"Exported to {result}"))
-
     def _run(self, message: str, work: Callable[[], Any], success: Callable[[Any], None]) -> None:
         if self.busy:
             return
         self.status.setText(message)
         self._on_success = success
-        job = _DatasetJob(work, self)
+        job = DatasetJob(work, self)
         self._job = job
         job.finished.connect(self._job_finished)
         self._refresh()

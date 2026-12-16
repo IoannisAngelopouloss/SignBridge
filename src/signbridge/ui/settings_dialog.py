@@ -76,6 +76,16 @@ class SettingsDialog(QDialog):
         self.resolution.setCurrentIndex(self._sizes.index(current))
         self.mirror = QCheckBox("Mirror the preview (selfie view)")
         self.mirror.setChecked(config.mirror_display)
+        self.show_landmark_overlay = QCheckBox("Show landmarks on the preview")
+        self.show_landmark_overlay.setChecked(config.show_landmark_overlay)
+        self.show_landmark_overlay.setToolTip("Applies immediately. Detection and recording keep running.")
+        self.stabilize_hand_overlay = QCheckBox("Stabilize hand overlay")
+        self.stabilize_hand_overlay.setChecked(config.stabilize_hand_overlay)
+        self.stabilize_hand_overlay.setToolTip(
+            "Smooths small movements in the preview. Recorded landmarks stay unchanged."
+        )
+        self.stabilize_hand_overlay.setEnabled(config.show_landmark_overlay)
+        self.show_landmark_overlay.toggled.connect(self.stabilize_hand_overlay.setEnabled)
         self.empty = QCheckBox("Record frames without landmarks")
         self.empty.setChecked(config.record_empty_frames)
 
@@ -90,10 +100,12 @@ class SettingsDialog(QDialog):
         form.setHorizontalSpacing(24)
         form.setVerticalSpacing(8)
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.FieldsStayAtSizeHint)
-        form.addRow(_section_title("Camera"))
+        form.addRow(_section_title("Camera and preview"))
         form.addRow(_row_label("Camera index"), self.camera)
         form.addRow(_row_label("Camera resolution"), self.resolution)
         form.addRow(self.mirror)
+        form.addRow(self.show_landmark_overlay)
+        form.addRow(self.stabilize_hand_overlay)
         form.addRow(_rule())
         form.addRow(_section_title("Detection"))
         form.addRow(_row_label("Maximum hands"), self.hands)
@@ -155,6 +167,8 @@ class SettingsDialog(QDialog):
             min_tracking_confidence=self.tracking.value(),
             frame_width=width, frame_height=height,
             mirror_display=self.mirror.isChecked(),
+            show_landmark_overlay=self.show_landmark_overlay.isChecked(),
+            stabilize_hand_overlay=self.stabilize_hand_overlay.isChecked(),
             record_empty_frames=self.empty.isChecked(),
         )
         cfg.validate()

@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import tempfile
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, fields, is_dataclass
 from pathlib import Path
 from typing import IO, Any
@@ -23,7 +24,10 @@ from signbridge.data.sequence import (
     CapturedSequence, SequenceInfo, SigningSequence, identifier,
     now, point_count, raw_frame_from_dict, raw_frame_to_dict, validate_order,
 )
+from signbridge.data.training_dataset import TrainingDataset
 
+MANIFEST_FILE = "manifest.json"
+POSE_DATASET_FILE = "dataset.json"
 METADATA_FILE = "metadata.json"
 FRAMES_FILE = "frames.jsonl"
 MAX_METADATA_BYTES = 64 * 1024
@@ -77,6 +81,49 @@ def _image_checksum(image: bytes) -> str:
     return hashlib.sha256(image).hexdigest()
 
 
+def read_sequence_info(file: IO[bytes], sequence_id: str) -> SequenceInfo:
+    info = SequenceInfo.from_dict(_read_json_line(file, MAX_METADATA_BYTES, METADATA_FILE))
+    if file.read(1):
+        raise ValueError("Unexpected content after metadata")
+    if info.sequence_id != sequence_id:
+        raise ValueError("Sequence ID does not match the sample directory")
+    return info
+
+
+def read_sequence(
+    info: SequenceInfo, file: IO[bytes], read_image: Callable[[str], bytes], image_names: set[str],
+) -> SigningSequence:
+    """Validate a sample's raw frames and optional images from disk or ZIP."""
+    frames = []
+    expected_images = set()
+    image_bytes = points = 0
+    for index in range(info.frame_count):
+        try:
+            document = _read_json_line(file, MAX_FRAME_BYTES, "Frame")
+            frame, checksum = raw_frame_from_dict(document, info)
+            validate_order(frame, frames[-1] if frames else None, info)
+            points += point_count(frame)
+            if points > MAX_SEQUENCE_POINTS:
+                raise ValueError("Sequence exceeds the landmark limit")
+            if checksum is not None:
+                name = _image_name(frame.frame_number)
+                if name not in image_names:
+                    raise ValueError(f"Missing image: {name}")
+                image = read_image(name)
+                image_bytes += len(image)
+                if image_bytes > MAX_IMAGE_BYTES or _image_checksum(image) != checksum:
+                    raise ValueError(f"Image exceeds limits or checksum mismatch: {name}")
+                expected_images.add(name)
+            frames.append(frame)
+        except (OSError, ValueError, RecursionError) as exc:
+            raise ValueError(f"Frame line {index + 1}: {exc}") from exc
+    if file.read(1):
+        raise ValueError("Unexpected content after the declared frame count")
+    if image_names != expected_images:
+        raise ValueError("Unexpected files in the sample images directory")
+    return SigningSequence(info, tuple(frames))
+
+
 class SequenceStore:
     """One local directory per sample. No global mutable dataset index."""
 
@@ -91,12 +138,7 @@ class SequenceStore:
 
     def _read_info(self, directory: Path) -> SequenceInfo:
         with _regular(directory / METADATA_FILE).open("rb") as file:
-            info = SequenceInfo.from_dict(_read_json_line(file, MAX_METADATA_BYTES, METADATA_FILE))
-            if file.read(1):
-                raise ValueError("Unexpected content after metadata")
-        if info.sequence_id != directory.name:
-            raise ValueError("Sequence ID does not match the sample directory")
-        return info
+            return read_sequence_info(file, directory.name)
 
     def list_samples(self) -> SequenceCatalog:
         """Read only small metadata files; identify malformed sample entries."""
@@ -165,39 +207,32 @@ class SequenceStore:
         directory = self._sample_dir(sequence_id)
         info = self._read_info(directory)
         image_dir = directory / "images"
-        if info.options.keep_images and (image_dir.is_symlink() or not image_dir.is_dir()):
-            raise ValueError("Missing or unsafe images directory")
-        frames = []
-        expected_images = set()
-        image_bytes = points = 0
-        with _regular(directory / FRAMES_FILE).open("rb") as file:
-            for index in range(info.frame_count):
-                try:
-                    document = _read_json_line(file, MAX_FRAME_BYTES, "Frame")
-                    frame, checksum = raw_frame_from_dict(document, info)
-                    validate_order(frame, frames[-1] if frames else None, info)
-                    points += point_count(frame)
-                    if points > MAX_SEQUENCE_POINTS:
-                        raise ValueError("Sequence exceeds the landmark limit")
-                    if checksum is not None:
-                        name = _image_name(frame.frame_number)
-                        with _regular(image_dir / name).open("rb") as image_file:
-                            image = image_file.read(MAX_JPEG_BYTES + 1)
-                        image_bytes += len(image)
-                        if image_bytes > MAX_IMAGE_BYTES or _image_checksum(image) != checksum:
-                            raise ValueError(f"Image exceeds limits or checksum mismatch: {name}")
-                        expected_images.add(name)
-                    frames.append(frame)
-                except (OSError, ValueError, RecursionError) as exc:
-                    raise ValueError(f"Frame line {index + 1}: {exc}") from exc
-            if file.read(1):
-                raise ValueError("Unexpected content after the declared frame count")
         if info.options.keep_images:
-            if {child.name for child in image_dir.iterdir()} != expected_images:
-                raise ValueError("Unexpected files in the sample images directory")
+            if image_dir.is_symlink() or not image_dir.is_dir():
+                raise ValueError("Missing or unsafe images directory")
+            image_names = {child.name for child in image_dir.iterdir()}
         elif image_dir.exists() or image_dir.is_symlink():
             raise ValueError("Unexpected images directory")
-        return SigningSequence(info, tuple(frames))
+        else:
+            image_names = set()
+
+        def read_image(name: str) -> bytes:
+            with _regular(image_dir / name).open("rb") as image_file:
+                return image_file.read(MAX_JPEG_BYTES + 1)
+
+        with _regular(directory / FRAMES_FILE).open("rb") as file:
+            return read_sequence(info, file, read_image, image_names)
+
+    def clear(self) -> None:
+        """Remove the working sequence catalog, including invalid entries."""
+        if self.root.is_symlink():
+            raise ValueError("Cannot clear an unsafe sequence dataset directory")
+        if self.root.exists():
+            if not self.root.is_dir():
+                raise ValueError("Sequence dataset location is not a directory")
+            removed = self.root.with_name(f".deleted-{self.root.name}-{uuid4().hex}")
+            self.root.rename(removed)
+            shutil.rmtree(removed)
 
     def delete(self, sequence_id: str) -> None:
         """Remove only the selected local sample, never an arbitrary path."""
@@ -220,7 +255,8 @@ class SequenceStore:
                 issues[sample.sequence_id] = str(exc)
         return DatasetValidation(reports, issues)
 
-    def export(self, path: Path, *, include_images: bool = False, include_features: bool = True) -> Path:
+    def export(self, path: Path, *, include_images: bool = False, include_features: bool = True,
+               poses: TrainingDataset | None = None) -> Path:
         """Create an atomic ZIP of validated samples with optional JPEGs and features."""
         if path.resolve().is_relative_to(self.root.resolve()):
             raise ValueError("Choose an export destination outside the working dataset")
@@ -228,8 +264,8 @@ class SequenceStore:
         if catalog.issues:
             name, issue = next(iter(catalog.issues.items()))
             raise ValueError(f"Invalid dataset entry {name}: {issue}")
-        if not catalog.samples:
-            raise ValueError("There are no sequences to export")
+        if not catalog.samples and (poses is None or not poses.samples):
+            raise ValueError("There are no training samples to export")
         path.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=path.parent, prefix=".export-") as staging:
             temporary = Path(staging) / "dataset.zip"
@@ -245,6 +281,9 @@ class SequenceStore:
                     "fingertip_pairs": TIPS, "blendshape_order": BLENDSHAPE_ORDER,
                 }
             with ZipFile(temporary, "w", compression=ZIP_DEFLATED, compresslevel=3) as archive:
+                if poses is not None:
+                    manifest["pose_dataset"] = POSE_DATASET_FILE
+                    archive.writestr(POSE_DATASET_FILE, _json(poses.to_dict()))
                 for sample in catalog.samples:
                     sequence = self.load(sample.sequence_id)
                     info = sequence.info.to_dict()
@@ -270,6 +309,6 @@ class SequenceStore:
                     manifest["samples"].append({"sequence_id": sample.sequence_id, "label": info["label"],
                                                 "keep_images": export_images,
                                                 "quality": asdict(quality(sequence))})
-                archive.writestr("manifest.json", _json(manifest))
+                archive.writestr(MANIFEST_FILE, _json(manifest))
             os.replace(temporary, path)
         return path

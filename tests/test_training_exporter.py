@@ -1,6 +1,8 @@
 import csv
 import json
 
+from signbridge.data.sequence_store import SequenceStore
+from signbridge.data.training_archive import load_training_dataset
 from signbridge.data.training_dataset import TrainingDatasetStore
 from signbridge.data.training_exporter import (
     TRAINING_CSV_COLUMNS,
@@ -21,6 +23,13 @@ def test_export_training_json_preserves_dataset_document(tmp_path, frame_factory
     assert document["metadata"]["sample_count"] == 1
     assert document["samples"][0]["label"] == "Α"
     assert len(document["samples"][0]["hands"][0]["landmarks"]) == 21
+    assert load_training_dataset(output).poses.to_dict() == document
+
+    sequences = SequenceStore(tmp_path / "sequences")
+    archive = sequences.export(tmp_path / "poses.zip", poses=store.dataset)
+    imported = load_training_dataset(archive)
+    assert imported.poses.to_dict() == document
+    assert imported.sequences == ()
 
 
 def test_export_training_csv_writes_one_labeled_row_per_landmark(tmp_path, frame_factory):

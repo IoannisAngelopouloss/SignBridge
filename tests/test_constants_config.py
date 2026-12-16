@@ -32,10 +32,15 @@ def test_invalid_values_rejected(field, value):
 
 def test_roundtrip_and_unknown_keys(tmp_path):
     path = tmp_path / "s.json"
-    AppConfig(camera_index=2, max_hands=1).save(path)
-    assert AppConfig.load(path).camera_index == 2
+    AppConfig(camera_index=2, max_hands=1, show_landmark_overlay=False,
+              stabilize_hand_overlay=True).save(path)
+    loaded = AppConfig.load(path)
+    assert loaded.camera_index == 2 and not loaded.show_landmark_overlay
+    assert loaded.stabilize_hand_overlay
     path.write_text(json.dumps({"camera_index": 1, "obsolete_key": True}))
-    assert AppConfig.load(path).camera_index == 1
+    loaded = AppConfig.load(path)
+    assert loaded.camera_index == 1 and loaded.show_landmark_overlay
+    assert not loaded.stabilize_hand_overlay
 
 
 def test_corrupt_settings_fall_back_to_defaults(tmp_path):
