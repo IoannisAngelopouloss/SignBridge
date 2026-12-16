@@ -14,7 +14,8 @@ in the other.
 > screen or window. It overlays landmarks in real time and records labeled
 > signing sequences and static poses in one Train dataset. Track Mode can
 > import the dataset ZIP and match both static hand poses and practiced signing
-> sequences in the preview.
+> sequences in the preview. Train Mode can also fit a local model for still
+> hand poses.
 
 ------------------------------------------------------------------------
 
@@ -53,6 +54,8 @@ in the other.
     features. Inspect, validate, or delete saved sequences.
 -   One Train dataset table for poses and signing sequences, with full ZIP
     export and import in Track Mode.
+-   Local still-pose model training from the working dataset or a Train export.
+    Track can switch between the saved model and matching examples.
 -   JSON and CSV export for landmark recordings and pose-only training datasets.
 -   Background camera processing so the interface remains responsive.
 -   Camera and tracking settings, including camera index, maximum hands and faces,
@@ -300,6 +303,22 @@ all three real detectors on a blank frame without opening a camera.
     and shows the detected label in the preview. The import lasts for the
     current session and leaves the saved Train dataset unchanged.
 
+To try a trained still-pose model, select **Train → Train recognition
+model…** and choose the current dataset or a Train JSON or ZIP export.
+Capture each pose at least five times, with at least two eligible labels
+using the same number of hands. Make each capture a fresh performance and
+vary the angle or distance a little. The app lists which labels it trained
+on and which need more examples.
+
+After training, Track uses **Trained model** for still poses. Switch to
+**Match examples** at any time. New app sessions start in **Match examples**;
+select **Trained model** to use the saved model again. The model stays on
+the device under the SignBridge user data directory at
+`models/static_pose.json`. Training replaces that file when it succeeds.
+Model selection does not change how Track matches moving signs. See the
+[still-pose benchmark](docs/pose-recognition-benchmark.md) to compare the
+two recognizers on clips they haven't seen.
+
 To collect motion in **Train Mode**, open **Signing sequences…** while
 capture is live. Enter a sign label, choose how often to keep frames and when
 to break motion across pauses, then select **Start sequence**. Perform one sign
@@ -399,8 +418,7 @@ validated with Deaf GSL signers and qualified language experts.
 
 ## Roadmap
 
-The roadmap below describes planned work, not features available in the
-current release.
+The roadmap shows what is available today and what is planned.
 
   -----------------------------------------------------------------------
   Stage                   Goal                    Status
@@ -415,10 +433,10 @@ current release.
                           sequences and motion    participant management planned
                           features
 
-  3                       Initial                 Planned
+  3                       Initial                 Still-pose training available;
                           machine-learning models 
                           for a small set of GSL  
-                          signs                   
+                          signs                   validation across signers planned
 
   4                       Dynamic sign            Planned
                           recognition using       

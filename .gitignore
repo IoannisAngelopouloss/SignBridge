@@ -13,6 +13,7 @@ docs/*
 !docs/architecture.md
 !docs/signing-sequences.md
 !docs/hand-tracking-benchmark.md
+!docs/pose-recognition-benchmark.md
 AGENTS.md
 
 # Downloaded model assets (fetched by scripts/setup_model.py)

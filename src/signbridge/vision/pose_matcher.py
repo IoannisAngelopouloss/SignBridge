@@ -10,7 +10,7 @@ MAX_POSE_DISTANCE = 0.18
 MIN_LABEL_MARGIN = 0.035
 
 
-def _features(hands: tuple[HandData, ...], aspect_ratio: float = 1.0) -> np.ndarray | None:
+def pose_features(hands: tuple[HandData, ...], aspect_ratio: float = 1.0) -> np.ndarray | None:
     if not 1 <= len(hands) <= 2 or any(
         len(hand.landmarks) != len(LANDMARK_NAMES) for hand in hands
     ):
@@ -42,7 +42,7 @@ class PoseMatcher:
         poses: dict[tuple[int, str | None, bool], list[np.ndarray]] = {}
         labels: dict[tuple[int, str | None, bool], list[str]] = {}
         for sample in dataset.samples:
-            features = _features(sample.hands, sample.aspect_ratio or 1.0)
+            features = pose_features(sample.hands, sample.aspect_ratio or 1.0)
             if features is not None:
                 key = self._group_key(sample.hands, sample.aspect_ratio is not None)
                 poses.setdefault(key, []).append(features)
@@ -67,7 +67,7 @@ class PoseMatcher:
             group = self._groups.get(self._group_key(hands, corrected))
             if group is None or (corrected and aspect_ratio is None):
                 continue
-            features = _features(hands, (aspect_ratio or 1.0) if corrected else 1.0)
+            features = pose_features(hands, (aspect_ratio or 1.0) if corrected else 1.0)
             if features is not None:
                 poses, labels = group
                 distance_groups.append(np.sqrt(np.mean(np.square(poses - features), axis=1)))
