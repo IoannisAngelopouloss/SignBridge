@@ -9,7 +9,7 @@ from html import escape
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QTimer, Qt
 from PySide6.QtGui import QCloseEvent, QImage
 from PySide6.QtWidgets import (
     QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
@@ -25,6 +25,7 @@ from signbridge.core.constants import APP_NAME, APP_VERSION
 from signbridge.data.exporter import export_csv, export_json
 from signbridge.data.recorder import Recorder
 from signbridge.data.schemas import SessionMetadata
+from signbridge.data.sequence import SequenceInfo
 from signbridge.data.sequence_store import SequenceCatalog, SequenceStore
 from signbridge.data.training_archive import ImportedTrainingDataset, load_training_dataset
 from signbridge.data.training_dataset import TrainingDatasetStore
@@ -45,6 +46,7 @@ from signbridge.utils.logger import get_logger
 from signbridge.vision.hand_tracker import model_missing_message
 from signbridge.vision.landmarks import FrameData
 from signbridge.vision.pose_matcher import PoseMatcher
+from signbridge.vision.sequence_matcher import SequenceMatcher, SequenceTemplate
 
 log = get_logger(__name__)
 
@@ -87,6 +89,16 @@ class MainWindow(QMainWindow):
         self._close_after_dataset_job = False
         self._imported_dataset: ImportedTrainingDataset | None = None
         self._imported_matcher: PoseMatcher | None = None
+        self._imported_sequence_matcher: SequenceMatcher | None = None
+        self._working_sequence_matcher = SequenceMatcher()
+        self._sequence_templates: dict[str, tuple[SequenceInfo, SequenceTemplate | None]] = {}
+        self._sequence_index_job: DatasetJob | None = None
+        self._close_after_sequence_index = False
+        self._sequence_label: str | None = None
+        self._sequence_label_timer = QTimer(self)
+        self._sequence_label_timer.setSingleShot(True)
+        self._sequence_label_timer.setInterval(1200)
+        self._sequence_label_timer.timeout.connect(self._clear_sequence_label)
         self._worker: CameraWorker | None = None
         self._capture_live = False
         self._capture_size: tuple[int, int] | None = None
@@ -266,6 +278,7 @@ class MainWindow(QMainWindow):
         self._refresh_buttons()
 
     def _on_mode_changed(self, mode: str) -> None:
+        self._reset_sequence_matching()
         self.import_training_btn.setVisible(mode == "track")
         self.import_summary.setVisible(mode == "track" and self._imported_dataset is not None)
         if mode == "train":
@@ -365,6 +378,7 @@ class MainWindow(QMainWindow):
         self._capture_size = None
         self._latest_frame = None
         self._preview_frame = None
+        self._reset_sequence_matching()
         self.camera_widget.set_camera_active(False)
         self.status_panel.reset()
         self.landmark_panel.reset()
@@ -442,6 +456,7 @@ class MainWindow(QMainWindow):
 
     def _on_result(self, frame: FrameData) -> None:
         self._latest_frame = frame
+        self._match_sequence(frame)
         if self.recorder.is_recording:
             still_recording = self.recorder.add(frame)
             self.recording_panel.set_frame_count(self.recorder.frame_count)
@@ -460,10 +475,41 @@ class MainWindow(QMainWindow):
     def _update_pose_label(self) -> None:
         frame = self._preview_frame
         label = None
-        if self._capture_live and frame is not None and self.mode_selector.current_data() == "track":
-            matcher = self._imported_matcher or self._working_matcher
-            label = matcher.match(frame.hands, frame.aspect_ratio)
+        if self._capture_live and frame is not None:
+            if self._sequence_label is not None:
+                label = f"Sequence: {self._sequence_label}"
+            elif self.mode_selector.current_data() == "track":
+                matcher = self._imported_matcher or self._working_matcher
+                label = matcher.match(frame.hands, frame.aspect_ratio)
         self.camera_widget.set_pose_label(label)
+
+    def _active_sequence_matcher(self) -> SequenceMatcher:
+        if self.mode_selector.current_data() == "track" and self._imported_sequence_matcher is not None:
+            return self._imported_sequence_matcher
+        return self._working_sequence_matcher
+
+    def _clear_sequence_label(self) -> None:
+        self._sequence_label_timer.stop()
+        if self._sequence_label is not None:
+            self._sequence_label = None
+            self._update_pose_label()
+
+    def _reset_sequence_matching(self) -> None:
+        self._working_sequence_matcher.reset()
+        if self._imported_sequence_matcher is not None:
+            self._imported_sequence_matcher.reset()
+        self._clear_sequence_label()
+
+    def _match_sequence(self, frame: FrameData) -> None:
+        if not self._capture_live:
+            return
+        if self._sequence_dialog is not None and self._sequence_dialog.recording:
+            self._reset_sequence_matching()
+            return
+        if (label := self._active_sequence_matcher().update(frame)) is not None:
+            self._sequence_label = label
+            self._sequence_label_timer.start()
+            self._update_pose_label()
 
     def import_training_dataset(self) -> None:
         if self._dataset_job is not None:
@@ -473,17 +519,19 @@ class MainWindow(QMainWindow):
         if not path:
             return
 
-        def load() -> tuple[ImportedTrainingDataset, PoseMatcher]:
+        def load() -> tuple[ImportedTrainingDataset, PoseMatcher, SequenceMatcher]:
             dataset = load_training_dataset(Path(path))
             matcher = PoseMatcher(dataset.poses)
             if not dataset.sequences and not matcher.has_usable_poses:
                 raise ValueError("The dataset contains no usable hand poses")
-            return dataset, matcher
+            return dataset, matcher, SequenceMatcher.from_sequences(dataset.sequences)
 
-        def imported(result: tuple[ImportedTrainingDataset, PoseMatcher]) -> None:
-            dataset, matcher = result
+        def imported(result: tuple[ImportedTrainingDataset, PoseMatcher, SequenceMatcher]) -> None:
+            dataset, matcher, sequence_matcher = result
             self._imported_dataset = dataset
             self._imported_matcher = matcher
+            self._imported_sequence_matcher = sequence_matcher
+            self._reset_sequence_matching()
             self._update_pose_label()
             name = Path(path).name
             counts = f"Poses: {dataset.poses.sample_count} · Sequences: {len(dataset.sequences)}"
@@ -491,7 +539,8 @@ class MainWindow(QMainWindow):
             labels = Counter(sequence.info.options.label for sequence in dataset.sequences)
             details = ["Using this dataset for the current Track session."]
             if labels:
-                details.extend(["Live matching uses static poses.", "Imported sequences:"])
+                details.extend([f"Motion examples ready: {sequence_matcher.template_count}",
+                                "Imported sequences:"])
                 details.extend(f"{label}: {count}" for label, count in sorted(labels.items())[:12])
                 if len(labels) > 12:
                     details.append(f"…and {len(labels) - 12} more labels")
@@ -552,6 +601,73 @@ class MainWindow(QMainWindow):
             "Some sequences could not be read. Open Signing sequences and select Validate for details."
             if catalog.issues else "")
         self._refresh_dataset_actions()
+        self._refresh_sequence_index()
+
+    def _refresh_sequence_index(self) -> None:
+        samples = self._sequence_catalog.samples
+        active = {sample.sequence_id: sample for sample in samples}
+        current = {
+            sid: entry for sid, entry in self._sequence_templates.items() if active.get(sid) == entry[0]
+        }
+        if current.keys() != self._sequence_templates.keys():
+            self._set_sequence_templates(current)
+        pending = [sample for sample in samples if sample.sequence_id not in current]
+        if pending or self._sequence_index_job is not None:
+            message = "Preparing live sequence matching…"
+        elif self._working_sequence_matcher.template_count:
+            message = "Repeat a saved sign to test live sequence matching."
+        elif samples:
+            message = "No usable motion examples. Record one complete sign with hands visible."
+        else:
+            message = "Record a signing sequence to try live matching."
+        self.train_panel.motion_status.setText(message)
+        if not pending or self._sequence_index_job is not None:
+            return
+
+        def build() -> dict[str, tuple[SequenceInfo, SequenceTemplate | None]]:
+            results = {}
+            for sample in pending:
+                template = None
+                try:
+                    sequence = self.sequence_store.load(sample.sequence_id)
+                    if sequence.info == sample:
+                        template = SequenceTemplate.from_sequence(sequence)
+                except (OSError, ValueError, RecursionError) as exc:
+                    log.warning("Could not index sequence %s: %s", sample.sequence_id, exc)
+                results[sample.sequence_id] = (sample, template)
+            return results
+
+        job = DatasetJob(build, self)
+        self._sequence_index_job = job
+        job.finished.connect(self._on_sequence_index_finished, Qt.ConnectionType.QueuedConnection)
+        job.start()
+
+    def _set_sequence_templates(self, entries: dict[str, tuple[SequenceInfo, SequenceTemplate | None]]) -> None:
+        self._sequence_templates = entries
+        using_working = self._active_sequence_matcher() is self._working_sequence_matcher
+        self._working_sequence_matcher = SequenceMatcher(
+            tuple(template for _, template in entries.values() if template is not None))
+        if using_working:
+            self._clear_sequence_label()
+
+    def _on_sequence_index_finished(self) -> None:
+        job, self._sequence_index_job = self._sequence_index_job, None
+        if job is None:
+            return
+        if job.error:
+            self.train_panel.motion_status.setText("Could not prepare live sequence matching.")
+        else:
+            active = {sample.sequence_id: sample for sample in self._sequence_catalog.samples}
+            current = self._sequence_templates | {
+                sid: entry for sid, entry in job.result.items() if active.get(sid) == entry[0]
+            }
+            self._set_sequence_templates(current)
+            if not self._close_after_sequence_index:
+                self._refresh_sequence_index()
+        job.deleteLater()
+        if self._close_after_sequence_index:
+            self._close_after_sequence_index = False
+            self.close()
 
     def _refresh_dataset_actions(self) -> None:
         catalog = self._sequence_catalog
@@ -837,6 +953,10 @@ class MainWindow(QMainWindow):
         if self._dataset_job is not None:
             self._close_after_dataset_job = True
             self.statusBar().showMessage("Finishing training dataset work before closing…")
+            event.ignore()
+            return
+        if self._sequence_index_job is not None:
+            self._close_after_sequence_index = True
             event.ignore()
             return
         dialog = self._sequence_dialog

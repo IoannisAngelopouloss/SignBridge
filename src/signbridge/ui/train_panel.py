@@ -31,6 +31,9 @@ class TrainPanel(QFrame):
         self.status = QLabel("Start the camera to collect samples")
         self.status.setProperty("role", "muted")
         self.status.setWordWrap(True)
+        self.motion_status = QLabel()
+        self.motion_status.setProperty("role", "muted")
+        self.motion_status.setWordWrap(True)
 
         self.total_label = QLabel("0")
         self.total_label.setProperty("role", "figure")
@@ -88,6 +91,7 @@ class TrainPanel(QFrame):
         layout.addWidget(self.capture_btn)
         layout.addWidget(self.status)
         layout.addWidget(self.sequences_btn)
+        layout.addWidget(self.motion_status)
         layout.addLayout(summary)
         layout.addWidget(self.count_table, 1)
         layout.addLayout(actions)
