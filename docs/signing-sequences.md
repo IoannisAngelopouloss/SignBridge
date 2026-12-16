@@ -9,6 +9,13 @@ dataset, and **Inspect** shows a selected sample's coverage and duration.
 Stopping the source or closing the dialog ends and saves the recording.
 After a save error, **Retry save** uses the retained frames.
 
+After saving, keep capture running and repeat the sign in Train. The preview
+shows **Sequence: [label]** when the observed hand shapes and wrist paths
+match a saved example in order. A held hand pose by itself won't count as
+motion. Use one complete sign per recording, keep your hands visible, and
+record a few examples if you perform it differently. Live matching uses
+usable motion segments between roughly a quarter second and twelve seconds.
+
 **Keep every Nth frame** defaults to 1. Sampling starts at the first
 processed frame after recording starts, then uses its frame number as the
 stride origin. Empty frames remain in the sequence. **Maximum motion gap**
@@ -33,8 +40,9 @@ counts for its label. **Clear dataset** removes both types of sample.
 **Export dataset ZIP** creates a single archive with the static pose dataset,
 a `manifest.json`, and one directory per recording under
 `samples/<sequence_id>/`. In Track, use **Import training data** to load the
-ZIP for the current session, including older sequence-only ZIPs. Live
-label matching uses static poses.
+ZIP for the current session, including older sequence-only ZIPs. Track
+recognizes the imported signing sequences and can also match any static
+poses in the same archive.
 
 | File | Contents |
 | --- | --- |

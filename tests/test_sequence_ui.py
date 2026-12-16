@@ -8,6 +8,7 @@ from zipfile import ZipFile
 
 import pytest
 from PySide6.QtCore import QEventLoop, QTimer
+from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
 from signbridge.camera.camera_worker import CameraWorker
@@ -17,6 +18,7 @@ from signbridge.data.training_dataset import TrainingDatasetStore
 from signbridge.ui.main_window import MainWindow
 
 from tests.test_signing_sequences import IMAGE, capture, timed
+from tests.test_sequence_matcher import PATH, signing_frames
 
 
 def wait_for(predicate):
@@ -213,4 +215,44 @@ def test_failed_save_can_be_retried_after_capture_ends(qapp, tmp_path):
             wait_for(lambda: not win._sequence_dialog.busy)
             win._sequence_dialog.close()
         win._worker = None
+        win.close()
+
+
+def test_live_preview_matches_local_motion_in_train_and_zip_motion_in_track(tmp_path, monkeypatch):
+    training = TrainingDatasetStore(tmp_path / "static.json")
+    store = SequenceStore(tmp_path / "sequences")
+    captured = capture(*signing_frames(PATH))
+    store.save(captured)
+    archive = store.export(tmp_path / "training.zip", poses=training.dataset)
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(archive), ""))
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
+    win = MainWindow(AppConfig(), training_store=training, sequence_store=store)
+    try:
+        win.mode_selector.train_button.click()
+        win._capture_live = True
+        wait_for(lambda: win._sequence_index_job is None)
+        assert win._working_sequence_matcher.template_count == 1
+        assert "Repeat a saved sign" in win.train_panel.motion_status.text()
+
+        def replay(path):
+            for frame in signing_frames(path):
+                win._on_result(frame)
+                win._on_frame(QImage(), frame)
+
+        replay([PATH[0]] * len(PATH))
+        assert win.camera_widget._pose_label is None
+        replay(PATH)
+        expected = f"Sequence: {captured.sequence.info.options.label}"
+        assert win.camera_widget._pose_label == expected
+
+        win.clear_training_dataset()
+        assert win._working_sequence_matcher.template_count == 0
+        assert win.camera_widget._pose_label is None
+        win.mode_selector.track_button.click()
+        win.import_training_btn.click()
+        wait_for(lambda: win._dataset_job is None)
+        replay(PATH)
+        assert win.camera_widget._pose_label == expected
+    finally:
+        wait_for(lambda: win._sequence_index_job is None and win._dataset_job is None)
         win.close()

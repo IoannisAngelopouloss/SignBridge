@@ -13,7 +13,8 @@ in the other.
 > SignBridge tracks hands, one body, and faces through a webcam or a shared
 > screen or window. It overlays landmarks in real time and records labeled
 > signing sequences and static poses in one Train dataset. Track Mode can
-> import the dataset ZIP and match static hand poses in the preview.
+> import the dataset ZIP and match both static hand poses and practiced signing
+> sequences in the preview.
 
 ------------------------------------------------------------------------
 
@@ -295,15 +296,17 @@ all three real detectors on a blank frame without opening a camera.
 9.  Switch to **Track Mode** to match live poses against the saved Train
     dataset. To use a different dataset, select **Import training data**
     and open a Train ZIP or pose JSON export. Track shows how many poses
-    and sequences it loaded. Live matching uses the pose examples and
-    shows the detected label in the preview. The import lasts for the
+    and sequences it loaded. Live matching uses the pose and motion examples
+    and shows the detected label in the preview. The import lasts for the
     current session and leaves the saved Train dataset unchanged.
 
 To collect motion in **Train Mode**, open **Signing sequences…** while
 capture is live. Enter a sign label, choose how often to keep frames and when
 to break motion across pauses, then select **Start sequence**. Perform one sign
 and select **Stop and save**. Each recording counts as one sequence under
-its label in the Train dataset table. The dialog offers **Inspect**,
+its label in the Train dataset table. Repeat the sign with capture still
+running to see **Sequence: [label]** in the preview when it matches.
+The dialog offers **Inspect**,
 **Validate**, and **Delete…**, and can be reopened without a camera.
 See the [sequence format and
 feature reference](docs/signing-sequences.md) for export and preprocessing details.
@@ -362,15 +365,16 @@ selected. Exported landmarks and images can both contain personal data.
 
 Current limitations include:
 
--   **Static pose matching only:** recognition compares individual frames
-    with saved examples. It does not recognize signs that depend on motion.
-    Save several examples per letter to cover natural variations.
+-   **Example-based recognition:** Track compares single frames with saved
+    static poses. Train and Track can also match hand motion over time
+    against saved signing sequences. Record several examples per label to
+    cover natural variations.
     Older training exports lack the capture aspect ratio and may match
     less reliably on sources with a different aspect ratio.
 -   **No translation yet:** the current release does not translate GSL
     into Greek sentences.
--   **Hands-only matching:** the application captures body and face signals,
-    but static pose matching still uses hand landmarks.
+-   **Hands-only matching:** the application captures body and face signals.
+    Live pose and motion matching both use hand landmarks.
 -   **Single signer for motion features:** all detected faces are preserved in
     the raw landmarks, but facial motion features are computed only when
     exactly one face is visible. Blendshapes describe model coefficients and
