@@ -12,7 +12,7 @@ from typing import Any
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtGui import QCloseEvent, QImage
 from PySide6.QtWidgets import (
-    QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
+    QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QMainWindow, QMessageBox,
     QPushButton, QScrollArea, QSplitter, QStatusBar, QVBoxLayout, QWidget,
 )
 
@@ -46,6 +46,9 @@ from signbridge.utils.logger import get_logger
 from signbridge.vision.hand_tracker import model_missing_message
 from signbridge.vision.landmarks import FrameData
 from signbridge.vision.pose_matcher import PoseMatcher
+from signbridge.vision.pose_model import (
+    PoseRecognitionModel, PoseTrainingReport, default_pose_model_path, train_pose_model,
+)
 from signbridge.vision.sequence_matcher import SequenceMatcher, SequenceTemplate
 
 log = get_logger(__name__)
@@ -90,6 +93,9 @@ class MainWindow(QMainWindow):
         self._imported_dataset: ImportedTrainingDataset | None = None
         self._imported_matcher: PoseMatcher | None = None
         self._imported_sequence_matcher: SequenceMatcher | None = None
+        self._pose_model_path = default_pose_model_path()
+        self._pose_model_error = False
+        self._pose_model = self._load_pose_model()
         self._working_sequence_matcher = SequenceMatcher()
         self._sequence_templates: dict[str, tuple[SequenceInfo, SequenceTemplate | None]] = {}
         self._sequence_index_job: DatasetJob | None = None
@@ -167,7 +173,21 @@ class MainWindow(QMainWindow):
         self.import_summary.setWordWrap(True)
         self.import_summary.setProperty("role", "muted")
         self.import_summary.hide()
+        self.pose_recognizer = QComboBox()
+        self.pose_recognizer.setAccessibleName("Still pose recognizer")
+        self.pose_recognizer.addItem("Still poses: Match examples", "examples")
+        if self._pose_model is not None:
+            self.pose_recognizer.addItem("Still poses: Trained model", "model")
+        self.pose_recognizer.currentIndexChanged.connect(self._update_pose_label)
+        self.pose_recognizer.setToolTip(
+            "Could not load the saved model. Using example matching."
+            if self._pose_model_error else "Choose how Track recognizes still hand poses.")
         self.train_panel = TrainPanel()
+        if self._pose_model_error:
+            self.train_panel.model_status.setText("Could not load the saved model. Train a new one to replace it.")
+        elif self._pose_model is not None:
+            self.train_panel.model_status.setText(
+                f"Saved still-pose model available in Track · {self._pose_model.label_count} labels.")
         self.landmark_panel = LandmarkPanel()
         side = QWidget()
         side.setObjectName("inspector")
@@ -175,6 +195,7 @@ class MainWindow(QMainWindow):
         side_layout.setContentsMargins(0, 20, 24, 20)
         side_layout.setSpacing(12)
         side_layout.addWidget(self.status_panel)
+        side_layout.addWidget(self.pose_recognizer)
         side_layout.addWidget(self.import_training_btn)
         side_layout.addWidget(self.import_summary)
         side_layout.addWidget(self.recording_panel)
@@ -217,6 +238,7 @@ class MainWindow(QMainWindow):
         self.train_panel.export_zip_requested.connect(lambda: self.export_training_dataset("zip"))
         self.train_panel.clear_requested.connect(self.clear_training_dataset)
         self.train_panel.sequences_requested.connect(self.open_sequences)
+        self.train_panel.train_model_requested.connect(self.train_recognition_model)
         self._refresh_dataset_summary()
         self.capture_btn.setFocus()
 
@@ -280,6 +302,7 @@ class MainWindow(QMainWindow):
     def _on_mode_changed(self, mode: str) -> None:
         self._reset_sequence_matching()
         self.import_training_btn.setVisible(mode == "track")
+        self.pose_recognizer.setVisible(mode == "track")
         self.import_summary.setVisible(mode == "track" and self._imported_dataset is not None)
         if mode == "train":
             if self.recorder.is_recording:
@@ -479,7 +502,10 @@ class MainWindow(QMainWindow):
             if self._sequence_label is not None:
                 label = f"Sequence: {self._sequence_label}"
             elif self.mode_selector.current_data() == "track":
-                matcher = self._imported_matcher or self._working_matcher
+                if self.pose_recognizer.currentData() == "model" and self._pose_model is not None:
+                    matcher = self._pose_model
+                else:
+                    matcher = self._imported_matcher or self._working_matcher
                 label = matcher.match(frame.hands, frame.aspect_ratio)
         self.camera_widget.set_pose_label(label)
 
@@ -549,6 +575,65 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"Imported {name} · {counts}")
 
         self._run_dataset_job("Importing training data…", "Import failed", load, imported)
+
+    def _load_pose_model(self) -> PoseRecognitionModel | None:
+        try:
+            return PoseRecognitionModel.load(self._pose_model_path)
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError, RecursionError) as exc:
+            self._pose_model_error = True
+            log.warning("Could not load the saved pose model: %s", exc)
+            return None
+
+    def train_recognition_model(self) -> None:
+        if self._dataset_job is not None:
+            return
+        current, file = "Current Train dataset", "SignBridge JSON or ZIP export"
+        source, accepted = QInputDialog.getItem(
+            self, "Train recognition model", "Still-pose training data:", (current, file), editable=False,
+        )
+        if not accepted:
+            return
+        path = None
+        if source == file:
+            selected, _ = QFileDialog.getOpenFileName(
+                self, "Choose training data", str(DEFAULT_EXPORT_DIR), "Train datasets (*.zip *.json)",
+            )
+            if not selected:
+                return
+            path = Path(selected)
+        elif self.training_store.load_error:
+            self.train_panel.model_status.setText("The current dataset could not be read. Choose an export or repair it.")
+            return
+
+        snapshot = self.training_store.dataset
+        model_path = self._pose_model_path
+
+        def fit() -> tuple[PoseRecognitionModel | None, PoseTrainingReport]:
+            dataset = load_training_dataset(path, include_sequences=False).poses if path is not None else snapshot
+            model, report = train_pose_model(dataset)
+            if model is not None:
+                model.save(model_path)
+            return model, report
+
+        def trained(result: tuple[PoseRecognitionModel | None, PoseTrainingReport]) -> None:
+            model, report = result
+            if model is None:
+                message = "Model not trained: more usable still-pose examples are needed."
+            else:
+                self._pose_model = model
+                self._pose_model_error = False
+                if self.pose_recognizer.findData("model") < 0:
+                    self.pose_recognizer.addItem("Still poses: Trained model", "model")
+                self.pose_recognizer.setToolTip("Choose how Track recognizes still hand poses.")
+                self.pose_recognizer.setCurrentIndex(self.pose_recognizer.findData("model"))
+                self._update_pose_label()
+                message = f"Model ready in Track · {model.label_count} labels"
+            self.train_panel.model_status.setText(f"{message}\n{report.summary()}")
+            self.statusBar().showMessage(message)
+
+        self._run_dataset_job("Training still-pose model…", "Pose model training failed", fit, trained)
 
     def _capture_training_pose(self) -> None:
         frame = self._latest_frame
@@ -679,6 +764,7 @@ class MainWindow(QMainWindow):
             has_saved_images=any(sample.options.keep_images for sample in catalog.samples),
         )
         self.train_panel.sequences_btn.setEnabled(idle)
+        self.train_panel.train_model_btn.setEnabled(idle)
         self.train_panel.clear_btn.setEnabled(
             idle and bool(has_samples or catalog.issues or self.training_store.working_file_exists))
         self.import_training_btn.setEnabled(idle)

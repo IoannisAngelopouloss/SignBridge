@@ -24,15 +24,15 @@ class ImportedTrainingDataset:
     sequences: tuple[SigningSequence, ...] = ()
 
 
-def load_training_dataset(path: Path) -> ImportedTrainingDataset:
-    """Read pose JSON, a full training ZIP, or a legacy sequence-only ZIP."""
+def load_training_dataset(path: Path, *, include_sequences: bool = True) -> ImportedTrainingDataset:
+    """Read a dataset; pose-only consumers can skip ZIP sequence payloads."""
     if path.suffix.lower() != ".zip":
         return ImportedTrainingDataset(
             TrainingDataset.from_dict(json.loads(path.read_text(encoding="utf-8")))
         )
     try:
         with ZipFile(path) as archive:
-            return _load_archive(archive)
+            return _load_archive(archive, include_sequences=include_sequences)
     except (BadZipFile, EOFError, KeyError, RuntimeError, zlib.error) as exc:
         raise ValueError(f"Invalid training ZIP: {exc}") from exc
 
@@ -45,7 +45,7 @@ def _read_json(archive: ZipFile, name: str, limit: int):
     return json.loads(document)
 
 
-def _load_archive(archive: ZipFile) -> ImportedTrainingDataset:
+def _load_archive(archive: ZipFile, *, include_sequences: bool) -> ImportedTrainingDataset:
     names = archive.namelist()
     if len(names) != len(set(names)):
         raise ValueError("The training ZIP contains duplicate file names")
@@ -63,6 +63,9 @@ def _load_archive(archive: ZipFile) -> ImportedTrainingDataset:
         if manifest["pose_dataset"] != POSE_DATASET_FILE:
             raise ValueError("Invalid pose dataset path in the training ZIP")
         poses = TrainingDataset.from_dict(_read_json(archive, POSE_DATASET_FILE, 64 * 1024 * 1024))
+
+    if not include_sequences:
+        return ImportedTrainingDataset(poses)
 
     # Read members by their canonical names without extracting any archive paths.
     images: dict[str, set[str]] = defaultdict(set)

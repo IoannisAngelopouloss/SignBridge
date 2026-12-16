@@ -20,6 +20,7 @@ class TrainPanel(QFrame):
     export_zip_requested = Signal()
     clear_requested = Signal()
     sequences_requested = Signal()
+    train_model_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -56,6 +57,13 @@ class TrainPanel(QFrame):
         self.include_images.hide()
         self.clear_btn = QPushButton("Clear dataset")
         self.sequences_btn = QPushButton("Signing sequences…")
+        self.train_model_btn = QPushButton("Train recognition model…")
+        self.model_status = QLabel(
+            "Train with at least two still-pose labels using the same number of hands, "
+            "and five distinct captures per label.")
+        self.model_status.setTextFormat(Qt.TextFormat.PlainText)
+        self.model_status.setProperty("role", "muted")
+        self.model_status.setWordWrap(True)
         self.export_json_btn.setEnabled(False)
         self.export_csv_btn.setEnabled(False)
         self.export_zip_btn.setEnabled(False)
@@ -94,6 +102,8 @@ class TrainPanel(QFrame):
         layout.addWidget(self.motion_status)
         layout.addLayout(summary)
         layout.addWidget(self.count_table, 1)
+        layout.addWidget(self.train_model_btn)
+        layout.addWidget(self.model_status)
         layout.addLayout(actions)
 
         self.capture_btn.clicked.connect(self.capture_requested.emit)
@@ -102,6 +112,7 @@ class TrainPanel(QFrame):
         self.export_zip_btn.clicked.connect(self.export_zip_requested.emit)
         self.clear_btn.clicked.connect(self.clear_requested.emit)
         self.sequences_btn.clicked.connect(self.sequences_requested.emit)
+        self.train_model_btn.clicked.connect(self.train_model_requested.emit)
 
     def set_sequence_count(self, count: int) -> None:
         self.sequences_btn.setText(f"Signing sequences ({count})…")
