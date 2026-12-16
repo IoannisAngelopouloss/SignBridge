@@ -45,7 +45,7 @@ DEFAULT_EXPORT_DIR = (
 
 @dataclass
 class AppConfig:
-    """Runtime settings. Changes apply the next time the camera starts."""
+    """Saved settings for capture, detection, recording, and the preview."""
 
     camera_index: int = 0
     max_hands: int = 2
@@ -62,6 +62,8 @@ class AppConfig:
     max_faces: int = 1
     min_pose_detection_confidence: float = 0.5
     min_face_detection_confidence: float = 0.5
+    show_landmark_overlay: bool = True
+    stabilize_hand_overlay: bool = False
 
     @staticmethod
     def _model_path(filename: str, override_key: str) -> Path:
@@ -110,6 +112,10 @@ class AppConfig:
             raise ValueError("camera resolution is too small")
         if self.max_recording_frames < 1:
             raise ValueError("max_recording_frames must be >= 1")
+        if type(self.show_landmark_overlay) is not bool:
+            raise ValueError("show_landmark_overlay must be a boolean")
+        if type(self.stabilize_hand_overlay) is not bool:
+            raise ValueError("stabilize_hand_overlay must be a boolean")
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

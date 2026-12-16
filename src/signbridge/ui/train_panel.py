@@ -1,10 +1,10 @@
-"""Train Mode panel for capturing and managing labeled hand poses."""
+"""Train Mode panel for collecting and exporting labeled poses and sequences."""
 
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QAbstractItemView, QFrame, QGridLayout, QHeaderView, QLabel, QPushButton,
+    QAbstractItemView, QCheckBox, QFrame, QGridLayout, QHeaderView, QLabel, QPushButton,
     QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -17,6 +17,7 @@ class TrainPanel(QFrame):
     capture_requested = Signal()
     export_json_requested = Signal()
     export_csv_requested = Signal()
+    export_zip_requested = Signal()
     clear_requested = Signal()
     sequences_requested = Signal()
 
@@ -33,8 +34,8 @@ class TrainPanel(QFrame):
 
         self.total_label = QLabel("0")
         self.total_label.setProperty("role", "figure")
-        self.count_table = QTableWidget(0, 2)
-        self.count_table.setHorizontalHeaderLabels(("Label", "Samples"))
+        self.count_table = QTableWidget(0, 3)
+        self.count_table.setHorizontalHeaderLabels(("Label", "Poses", "Sequences"))
         self.count_table.verticalHeader().setVisible(False)
         self.count_table.setShowGrid(False)
         self.count_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -43,13 +44,18 @@ class TrainPanel(QFrame):
         header = self.count_table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
 
         self.export_json_btn = QPushButton("Export JSON")
         self.export_csv_btn = QPushButton("Export CSV")
+        self.export_zip_btn = QPushButton("Export dataset ZIP")
+        self.include_images = QCheckBox("Include saved sequence images in ZIP")
+        self.include_images.hide()
         self.clear_btn = QPushButton("Clear dataset")
         self.sequences_btn = QPushButton("Signing sequences…")
         self.export_json_btn.setEnabled(False)
         self.export_csv_btn.setEnabled(False)
+        self.export_zip_btn.setEnabled(False)
 
         summary = QGridLayout()
         summary.setContentsMargins(0, 0, 0, 0)
@@ -64,22 +70,24 @@ class TrainPanel(QFrame):
         actions = QGridLayout()
         actions.setContentsMargins(0, 0, 0, 0)
         actions.setHorizontalSpacing(8)
-        actions.addWidget(self.export_json_btn, 0, 0)
-        actions.addWidget(self.export_csv_btn, 0, 1)
-        actions.addWidget(self.clear_btn, 1, 0, 1, 2)
-        actions.addWidget(self.sequences_btn, 2, 0, 1, 2)
+        actions.addWidget(self.export_zip_btn, 0, 0, 1, 2)
+        actions.addWidget(self.include_images, 1, 0, 1, 2)
+        actions.addWidget(self.export_json_btn, 2, 0)
+        actions.addWidget(self.export_csv_btn, 2, 1)
+        actions.addWidget(self.clear_btn, 3, 0, 1, 2)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 12, 16, 12)
         layout.setSpacing(8)
         title = QLabel("Training dataset")
         title.setObjectName("panelTitle")
-        subtitle = QLabel("Capture one current pose, then assign its label")
+        subtitle = QLabel("Collect labeled poses and signing sequences")
         subtitle.setProperty("role", "muted")
         layout.addWidget(title)
         layout.addWidget(subtitle)
         layout.addWidget(self.capture_btn)
         layout.addWidget(self.status)
+        layout.addWidget(self.sequences_btn)
         layout.addLayout(summary)
         layout.addWidget(self.count_table, 1)
         layout.addLayout(actions)
@@ -87,6 +95,7 @@ class TrainPanel(QFrame):
         self.capture_btn.clicked.connect(self.capture_requested.emit)
         self.export_json_btn.clicked.connect(self.export_json_requested.emit)
         self.export_csv_btn.clicked.connect(self.export_csv_requested.emit)
+        self.export_zip_btn.clicked.connect(self.export_zip_requested.emit)
         self.clear_btn.clicked.connect(self.clear_requested.emit)
         self.sequences_btn.clicked.connect(self.sequences_requested.emit)
 
@@ -107,19 +116,31 @@ class TrainPanel(QFrame):
             noun = "hand" if hand_count == 1 else "hands"
             self.status.setText(f"Ready to capture {hand_count} {noun}")
 
-    def set_dataset_summary(self, class_counts: dict[str, int], total: int) -> None:
+    def set_dataset_summary(
+        self, class_counts: dict[str, int], total: int, sequence_counts: dict[str, int] | None = None,
+    ) -> None:
+        sequence_counts = sequence_counts or {}
+        labels = sorted(class_counts.keys() | sequence_counts.keys())
         self.total_label.setText(str(total))
-        self.count_table.setRowCount(len(class_counts))
-        for row, (label, count) in enumerate(sorted(class_counts.items())):
-            label_item = QTableWidgetItem(label)
-            count_item = QTableWidgetItem(str(count))
-            count_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            self.count_table.setItem(row, 0, label_item)
-            self.count_table.setItem(row, 1, count_item)
+        self.count_table.setRowCount(len(labels))
+        for row, label in enumerate(labels):
+            self.count_table.setItem(row, 0, QTableWidgetItem(label))
+            for col, count in enumerate((class_counts.get(label, 0), sequence_counts.get(label, 0)), 1):
+                count_item = QTableWidgetItem(str(count))
+                count_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                self.count_table.setItem(row, col, count_item)
 
-    def set_export_enabled(self, enabled: bool) -> None:
-        self.export_json_btn.setEnabled(enabled)
-        self.export_csv_btn.setEnabled(enabled)
+    def set_export_enabled(
+        self, enabled: bool, *, needs_zip: bool = False, has_saved_images: bool = False,
+    ) -> None:
+        for button in (self.export_json_btn, self.export_csv_btn):
+            button.setVisible(not needs_zip)
+            button.setEnabled(enabled and not needs_zip)
+        self.export_zip_btn.setEnabled(enabled)
+        self.include_images.setVisible(has_saved_images)
+        self.include_images.setEnabled(enabled)
+        if not has_saved_images:
+            self.include_images.setChecked(False)
 
     def reset(self) -> None:
         self.capture_btn.setEnabled(False)

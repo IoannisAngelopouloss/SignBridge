@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import threading
 import time
-from pathlib import Path
 from zipfile import ZipFile
 
+import pytest
 from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
@@ -16,7 +16,7 @@ from signbridge.data.sequence_store import SequenceStore
 from signbridge.data.training_dataset import TrainingDatasetStore
 from signbridge.ui.main_window import MainWindow
 
-from tests.test_signing_sequences import IMAGE, timed
+from tests.test_signing_sequences import IMAGE, capture, timed
 
 
 def wait_for(predicate):
@@ -74,6 +74,11 @@ def test_sequence_ui_keeps_live_controls_responsive_while_saving_and_exports(
         release.set()
         wait_for(lambda: not dialog.busy)
         assert win.train_panel.sequences_btn.text() == "Signing sequences (1)…"
+        assert win.train_panel.total_label.text() == "1"
+        assert win.train_panel.count_table.item(0, 0).text() == "Γεια"
+        assert win.train_panel.count_table.item(0, 2).text() == "1"
+        assert win.train_panel.export_zip_btn.isEnabled()
+        assert win.train_panel.export_json_btn.isHidden()
         assert dialog.samples.count() == 1
         assert "Γεια" in dialog.samples.item(0).text()
         dialog.samples.setCurrentRow(0)
@@ -85,10 +90,11 @@ def test_sequence_ui_keeps_live_controls_responsive_while_saving_and_exports(
         assert "No integrity errors" in dialog.status.text()
         monkeypatch.setattr(QFileDialog, "getSaveFileName",
                             lambda *args: (str(tmp_path / "sequences-export.zip"), ""))
-        dialog.export.click()
-        wait_for(lambda: not dialog.busy)
-        with ZipFile(Path(tmp_path) / "sequences-export.zip") as archive:
+        win.train_panel.export_zip_btn.click()
+        wait_for(lambda: win._dataset_job is None)
+        with ZipFile(tmp_path / "sequences-export.zip") as archive:
             assert "manifest.json" in archive.namelist()
+            assert "dataset.json" in archive.namelist()
         monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.No)
         dialog.delete.click()
         assert dialog.samples.count() == 1
@@ -96,13 +102,78 @@ def test_sequence_ui_keeps_live_controls_responsive_while_saving_and_exports(
         dialog.delete.click()
         wait_for(lambda: not dialog.busy)
         assert dialog.samples.count() == 0
-        assert win.training_store.sample_count == 0
+        assert win.train_panel.total_label.text() == "0"
+        assert not win.train_panel.export_zip_btn.isEnabled()
+
+        dialog.close()
+        win.mode_selector.track_button.click()
+        monkeypatch.setattr(QFileDialog, "getOpenFileName",
+                            lambda *args: (str(tmp_path / "sequences-export.zip"), ""))
+        monkeypatch.setattr(QMessageBox, "warning",
+                            lambda *args: pytest.fail(args[2]))
+        win.import_training_btn.click()
+        wait_for(lambda: win._dataset_job is None)
+        assert not win._imported_matcher.has_usable_poses
+        assert win._imported_dataset.sequences[0].info.options.label == "Γεια"
     finally:
         release.set()
+        wait_for(lambda: win._dataset_job is None)
         if win._sequence_dialog is not None:
             wait_for(lambda: not win._sequence_dialog.busy)
             win._sequence_dialog.close()
         win._worker = None
+        win.close()
+
+
+def test_mixed_dataset_exports_from_train_and_loads_in_track(qapp, tmp_path, monkeypatch):
+    static = TrainingDatasetStore(tmp_path / "static.json")
+    frame = timed(1)
+    static.add("Α", frame, "camera")
+    sequences = SequenceStore(tmp_path / "working-sequences")
+    recorded = capture(timed(2, hands=0), timed(3), keep_images=True)
+    sequences.save(recorded)
+    win = MainWindow(AppConfig(), training_store=static, sequence_store=sequences)
+    output = tmp_path / "training.zip"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(output), ""))
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(output), ""))
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args[2]))
+    try:
+        win.mode_selector.train_button.click()
+        assert win.train_panel.total_label.text() == "2"
+        assert win.train_panel.count_table.rowCount() == 2
+        assert not win.train_panel.include_images.isHidden()
+        assert not win.train_panel.include_images.isChecked()
+        win.train_panel.include_images.setChecked(True)
+        win.train_panel.export_zip_btn.click()
+        wait_for(lambda: win._dataset_job is None)
+        assert output.is_file()
+        with ZipFile(output) as archive:
+            assert any(name.endswith(".jpg") for name in archive.namelist())
+
+        # Clear affects both local sample types; the exported ZIP is independent.
+        monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
+        win.train_panel.clear_btn.click()
+        assert static.sample_count == 0
+        assert not sequences.list_samples().samples
+        assert win.train_panel.total_label.text() == "0"
+
+        win.mode_selector.track_button.click()
+        win.import_training_btn.click()
+        wait_for(lambda: win._dataset_job is None)
+        assert not warnings
+        assert "Poses: 1 · Sequences: 1" in win.import_summary.text()
+        assert win._imported_dataset.sequences == (recorded.sequence,)
+        assert win._imported_matcher.match(frame.hands, frame.aspect_ratio) == "Α"
+        assert static.sample_count == 0 and not sequences.list_samples().samples
+
+        output.write_bytes(b"not a zip")
+        win.import_training_btn.click()
+        wait_for(lambda: win._dataset_job is None)
+        assert "Invalid training ZIP" in warnings[0]
+        assert win._imported_dataset.sequences == (recorded.sequence,)
+    finally:
+        wait_for(lambda: win._dataset_job is None)
         win.close()
 
 

@@ -193,5 +193,10 @@ def test_settings_dialog_roundtrip():
     )
     dlg = SettingsDialog(cfg)
     dlg.hands.setValue(2)
+    dlg.stabilize_hand_overlay.setChecked(True)
+    dlg.show_landmark_overlay.setChecked(False)
+    assert not dlg.stabilize_hand_overlay.isEnabled()
     out = dlg.result_config()
     assert (out.camera_index, out.max_hands, out.frame_width) == (1, 2, 640)
+    assert not out.show_landmark_overlay
+    assert out.stabilize_hand_overlay
