@@ -1,9 +1,9 @@
 
-import json
-
-from PySide6.QtWidgets import QDialog, QMessageBox
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QDialog, QMessageBox, QPushButton
 
 from signbridge.core.config import AppConfig
+from signbridge.data.training_archive import load_training_dataset
 from signbridge.data.training_dataset import TrainingDatasetStore
 from signbridge.ui.main_window import MainWindow
 from signbridge.ui.settings_dialog import SettingsDialog
@@ -29,36 +29,20 @@ class FakeLabelDialog:
         pass
 
 
-def test_window_builds_and_buttons_initial_state(monkeypatch, tmp_path):
+def test_window_builds_and_track_has_no_recording_action():
     win = MainWindow(AppConfig())
     assert win.capture_btn.isEnabled() and win.capture_btn.text() == "Start camera"
-    rp = win.recording_panel
-    assert not rp.record_btn.isEnabled() and not rp.json_btn.isEnabled()
+    assert not any(button.text() == "Start recording" for button in win.findChildren(QPushButton))
     assert win.landmark_panel._left.rowCount() == 21
 
 
-def test_results_update_panels_and_recording(frame_factory, monkeypatch, tmp_path):
+def test_results_update_tracking_panels(frame_factory):
     win = MainWindow(AppConfig())
     win._on_result(frame_factory(1, 2))
     assert win.status_panel._values["Hands detected"].text() == "2"
     left = win.landmark_panel._left
     assert left.item(0, 1).text() == "WRIST" and left.item(0, 2).text() == "0.2000"
     assert win.detection_pill.property("state") == "ok"
-
-    win.recorder.start(win._session_metadata())
-    for n in range(2, 6):
-        win._on_result(frame_factory(n, 1 if n % 2 else 0))
-    win.recorder.stop()
-    assert win.recorder.frame_count == 4
-
-    monkeypatch.setattr(
-        "signbridge.ui.main_window.QFileDialog.getSaveFileName",
-        staticmethod(lambda *a, **k: (str(tmp_path / "out.json"), "")),
-    )
-    assert win.export("json") is not None
-    doc = json.loads((tmp_path / "out.json").read_text())
-    assert doc["metadata"]["frame_count"] == 4
-    assert "unmirrored" in doc["metadata"]["source"]["coordinates"]
 
     win._on_result(frame_factory(9, 0))
     assert win.landmark_panel._left.item(0, 2).text() == "—"
@@ -78,25 +62,10 @@ def test_mode_switches_panels_without_stopping_capture(frame_factory, tmp_path):
         win.mode_selector.train_button.click()
 
         assert win.mode_selector.current_data() == "train"
-        assert win.recording_panel.isHidden()
         assert win.train_panel.isVisible()
         assert win._worker is worker
         assert win._capture_live
     finally:
-        win.close()
-
-
-def test_entering_train_mode_stops_active_landmark_recording(tmp_path):
-    win = MainWindow(
-        AppConfig(),
-        training_store=TrainingDatasetStore(tmp_path / "dataset.json"),
-    )
-    win.recorder.start(win._session_metadata())
-    try:
-        win.mode_selector.train_button.click()
-        assert not win.recorder.is_recording
-    finally:
-        win._unsaved = False
         win.close()
 
 
@@ -136,7 +105,7 @@ def test_capture_saves_confirmed_label_and_discards_cancelled_label(
         assert win.training_store.dataset.samples[0].hands[0].handedness == "Left"
         assert win.statusBar().currentMessage() == "Saved Α training sample (left hand)"
         assert win.train_panel.total_label.text() == "1"
-        assert win.train_panel.export_json_btn.isEnabled()
+        assert win.train_panel.export_zip_btn.isEnabled()
 
         FakeLabelDialog.accepted = False
         win._capture_training_pose()
@@ -157,19 +126,20 @@ def test_training_dataset_export_and_clear_actions(monkeypatch, tmp_path):
     )
     store.add("Α", win._latest_frame, "camera")
     win._refresh_dataset_summary()
-    output = tmp_path / "export.json"
+    output = tmp_path / "export.zip"
 
     monkeypatch.setattr(
         "signbridge.ui.main_window.QFileDialog.getSaveFileName",
         staticmethod(lambda *args, **kwargs: (str(output), "")),
     )
     try:
-        win.export_training_dataset("json")
-        assert output.is_file()
-        assert (
-            json.loads(output.read_text(encoding="utf-8"))["samples"][0]["label"]
-            == "Α"
-        )
+        win.train_panel.export_zip_btn.click()
+        for _ in range(250):
+            if win._dataset_job is None:
+                break
+            QTest.qWait(8)
+        assert win._dataset_job is None
+        assert load_training_dataset(output).poses.samples[0].label == "Α"
 
         monkeypatch.setattr(
             "signbridge.ui.main_window.QMessageBox.question",

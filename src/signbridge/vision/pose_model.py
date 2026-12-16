@@ -1,4 +1,4 @@
-"""Fit and run a small, offline static pose classifier."""
+"""Fit static pose classifiers and store the portable recognition model."""
 
 from __future__ import annotations
 
@@ -16,10 +16,13 @@ from signbridge.data.atomic import atomic_text_file
 from signbridge.data.training_dataset import LabeledPose, TrainingDataset
 from signbridge.vision.landmarks import HandData
 from signbridge.vision.pose_matcher import MAX_POSE_DISTANCE, pose_features
+from signbridge.vision.sequence_model import SequenceRecognitionModel, model_array
 
 MIN_CAPTURES = 5
 MODEL_VERSION = 1
 MODEL_TYPE = "signbridge.static_pose"
+COMBINED_MODEL_TYPE = "signbridge.recognition"
+COMBINED_MODEL_VERSION = 2
 MAX_MODEL_BYTES = 8 * 1024 * 1024
 REGULARIZATION = 0.01
 MIN_SCORE_MARGIN = 0.25
@@ -51,10 +54,16 @@ class PoseModelGroup:
 @dataclass(frozen=True)
 class PoseRecognitionModel:
     groups: dict[int, PoseModelGroup]
+    sequence: SequenceRecognitionModel | None = None
 
     @property
     def label_count(self) -> int:
         return len({label for group in self.groups.values() for label in group.labels})
+
+    def summary(self) -> str:
+        if self.sequence is None:
+            return f"{self.label_count} labels"
+        return f"Still poses: {self.label_count} labels · Moving signs: {self.sequence.label_count}"
 
     def match(self, hands: tuple[HandData, ...], aspect_ratio: float | None = None) -> str | None:
         group = self.groups.get(len(hands))
@@ -73,8 +82,8 @@ class PoseRecognitionModel:
 
     def save(self, path: Path) -> None:
         document = {
-            "type": MODEL_TYPE,
-            "version": MODEL_VERSION,
+            "type": COMBINED_MODEL_TYPE if self.sequence is not None else MODEL_TYPE,
+            "version": COMBINED_MODEL_VERSION if self.sequence is not None else MODEL_VERSION,
             "groups": {
                 str(count): {
                     "labels": group.labels,
@@ -87,9 +96,11 @@ class PoseRecognitionModel:
                 for count, group in self.groups.items()
             },
         }
+        if self.sequence is not None:
+            document["sequence"] = self.sequence.to_dict()
         payload = json.dumps(document, allow_nan=False, separators=(",", ":"))
         if len(payload.encode("utf-8")) > MAX_MODEL_BYTES:
-            raise ValueError("The trained pose model exceeds the size limit.")
+            raise ValueError("The trained recognition model exceeds the size limit.")
         with atomic_text_file(path) as file:
             file.write(payload)
 
@@ -98,24 +109,20 @@ class PoseRecognitionModel:
         with path.open("rb") as file:
             payload = file.read(MAX_MODEL_BYTES + 1)
         if len(payload) > MAX_MODEL_BYTES:
-            raise ValueError("The saved pose model exceeds the size limit.")
+            raise ValueError("The saved recognition model exceeds the size limit.")
         data = json.loads(payload)
-        if (not isinstance(data, dict) or data.get("type") != MODEL_TYPE
-                or type(data.get("version")) is not int or data["version"] != MODEL_VERSION):
-            raise ValueError("Unsupported pose model format.")
+        if not isinstance(data, dict) or type(data.get("version")) is not int:
+            raise ValueError("Unsupported recognition model format.")
+        format_key = data.get("type"), data["version"]
+        if format_key == (MODEL_TYPE, MODEL_VERSION):
+            sequence = None
+        elif format_key == (COMBINED_MODEL_TYPE, COMBINED_MODEL_VERSION):
+            sequence = SequenceRecognitionModel.from_dict(data.get("sequence"))
+        else:
+            raise ValueError("Unsupported recognition model format.")
         groups = data.get("groups")
-        if not isinstance(groups, dict) or not groups or groups.keys() - {"1", "2"}:
+        if not isinstance(groups, dict) or (not groups and sequence is None) or groups.keys() - {"1", "2"}:
             raise ValueError("Invalid pose model groups.")
-
-        def array(raw: dict, key: str, shape: tuple[int, ...]) -> np.ndarray:
-            try:
-                values = np.asarray(raw.get(key), dtype=np.float64)
-            except (TypeError, ValueError, OverflowError) as exc:
-                raise ValueError(f"Invalid pose model {key}.") from exc
-            if (values.shape != shape or not np.isfinite(values).all()
-                    or np.max(np.abs(values)) > 1e6):
-                raise ValueError(f"Invalid pose model {key}.")
-            return values
 
         result = {}
         for key, raw in groups.items():
@@ -128,15 +135,15 @@ class PoseRecognitionModel:
                 raise ValueError("Invalid pose model labels or feature settings.")
             count, classes = int(key), len(labels)
             dimensions = count * NUM_LANDMARKS * 3
-            radii = array(raw, "radii", (classes,))
+            radii = model_array(raw, "radii", (classes,))
             if np.any((radii <= 0) | (radii > MAX_POSE_DISTANCE)):
                 raise ValueError("Invalid pose model distances.")
             result[count] = PoseModelGroup(
                 tuple(labels), raw["corrected"],
-                array(raw, "weights", (dimensions, classes)), array(raw, "bias", (classes,)),
-                array(raw, "centers", (classes, dimensions)), radii,
+                model_array(raw, "weights", (dimensions, classes)), model_array(raw, "bias", (classes,)),
+                model_array(raw, "centers", (classes, dimensions)), radii,
             )
-        return cls(result)
+        return cls(result, sequence)
 
 
 @dataclass(frozen=True)
@@ -149,7 +156,7 @@ class PoseTrainingReport:
 
     def summary(self) -> str:
         if not self.counts:
-            return "No still pose captures. Moving signs use example matching."
+            return "No still pose captures."
         lines = []
         for count, labels in sorted(self.counts.items()):
             hand_count = "1 hand" if count == 1 else "2 hands"

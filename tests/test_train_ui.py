@@ -51,32 +51,31 @@ def test_train_panel_displays_dataset_summary_and_export_state():
     assert panel.count_table.item(0, 1).text() == "2"
     assert panel.count_table.item(1, 0).text() == "Β"
     assert panel.count_table.item(1, 1).text() == "1"
-    assert not panel.export_json_btn.isEnabled()
-    assert not panel.export_csv_btn.isEnabled()
+    assert not panel.export_zip_btn.isEnabled()
+    assert {button.text() for button in panel.findChildren(QPushButton) if button.text().startswith("Export")} == {
+        "Export dataset ZIP",
+    }
 
     panel.set_export_enabled(True)
 
-    assert panel.export_json_btn.isEnabled()
-    assert panel.export_csv_btn.isEnabled()
+    assert panel.export_zip_btn.isEnabled()
 
 
 def test_train_panel_emits_action_signals(frame_factory):
     panel = TrainPanel()
     actions = []
     panel.capture_requested.connect(lambda: actions.append("capture"))
-    panel.export_json_requested.connect(lambda: actions.append("json"))
-    panel.export_csv_requested.connect(lambda: actions.append("csv"))
+    panel.export_zip_requested.connect(lambda: actions.append("zip"))
     panel.clear_requested.connect(lambda: actions.append("clear"))
     panel.update_frame(frame_factory(1, hands=1), camera_live=True)
     panel.set_export_enabled(True)
 
     for button in (
         panel.capture_btn,
-        panel.export_json_btn,
-        panel.export_csv_btn,
+        panel.export_zip_btn,
         panel.clear_btn,
     ):
         assert isinstance(button, QPushButton)
         button.click()
 
-    assert actions == ["capture", "json", "csv", "clear"]
+    assert actions == ["capture", "zip", "clear"]

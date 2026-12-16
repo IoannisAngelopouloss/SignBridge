@@ -142,6 +142,12 @@ for sample in store.list_samples().samples:
 For offline analysis of an archive you created, extract it and point
 `SequenceStore` at its `samples/` directory. Raw landmarks and optional
 images can still identify people. Get the signer's consent and control
-access to recordings and exports. The pipeline measures motion and
-expression signals; it has no trained classifier for signing sequences
-and does not infer grammatical meaning from facial movement.
+access to recordings and exports.
+
+**Train recognition model…** learns from at least three usable recordings
+per label with the same hand or hands. It resamples hand shape and wrist
+travel at 16 points in time, so the order of the movement stays intact.
+Track tests short windows near the learned sign durations and rejects
+windows with too little motion, unfamiliar landmarks, or an ambiguous
+label. This recognizes isolated moving signs from hand landmarks. It does
+not translate continuous signing or interpret facial grammar.

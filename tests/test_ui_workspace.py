@@ -25,7 +25,6 @@ def test_workspace_fits_at_minimum_size(qapp, frame_factory, scrollbar_width, ta
         assert (window.width(), window.height()) == (900, 600)
         assert window.capture_btn.text() == "Start camera"
         assert window.capture_btn.isEnabled()
-        assert not window.recording_panel.record_btn.isEnabled()
         for button in (window.capture_btn, window.settings_btn,
                        window.mode_selector.track_button,
                        window.mode_selector.train_button):
@@ -33,10 +32,8 @@ def test_workspace_fits_at_minimum_size(qapp, frame_factory, scrollbar_width, ta
         window.mode_selector.train_button.click()
         qapp.processEvents()
         assert window.train_panel.isVisible()
-        assert window.recording_panel.isHidden()
         window.mode_selector.track_button.click()
         qapp.processEvents()
-        assert window.recording_panel.isVisible()
         assert window.train_panel.isHidden()
         window.landmark_panel.update_frame(frame_factory(1, 2))
         for index in range(2):
@@ -49,7 +46,7 @@ def test_workspace_fits_at_minimum_size(qapp, frame_factory, scrollbar_width, ta
                 # The delegate's size hint includes the font and cell padding.
                 assert table.columnWidth(col) >= table.sizeHintForColumn(col)
         assert all(isinstance(button, QPushButton) for button in (
-            window.settings_btn, window.recording_panel.json_btn, window.recording_panel.csv_btn,
+            window.settings_btn, window.import_training_btn,
         ))
     finally:
         window.close()
