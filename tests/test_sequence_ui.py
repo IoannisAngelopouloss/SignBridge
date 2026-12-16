@@ -80,7 +80,6 @@ def test_sequence_ui_keeps_live_controls_responsive_while_saving_and_exports(
         assert win.train_panel.count_table.item(0, 0).text() == "Γεια"
         assert win.train_panel.count_table.item(0, 2).text() == "1"
         assert win.train_panel.export_zip_btn.isEnabled()
-        assert win.train_panel.export_json_btn.isHidden()
         assert dialog.samples.count() == 1
         assert "Γεια" in dialog.samples.item(0).text()
         dialog.samples.setCurrentRow(0)

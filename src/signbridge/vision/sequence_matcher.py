@@ -157,7 +157,44 @@ class SequenceTemplate:
         return best
 
 
-class SequenceMatcher:
+class SequenceStream:
+    """Keep live motion windows separate across sources and capture gaps."""
+
+    def __init__(self, max_duration: int) -> None:
+        self._lookback = int(max_duration * max(SPEED_WINDOWS)) + MAX_GAP_MS if max_duration else 0
+        self._rows: deque[_Observation] = deque()
+        self.reset()
+
+    def reset(self) -> None:
+        self._rows.clear()
+        self._capture_id: str | None = None
+        self._next_score = 0
+
+    def update(self, frame: FrameData) -> str | None:
+        now = frame.capture_ms
+        if not self._lookback or now is None or frame.capture_id is None:
+            return None
+        if (frame.capture_id != self._capture_id
+                or (self._rows and not 0 < now - self._rows[-1].ms <= MAX_GAP_MS)):
+            self.reset()
+        self._capture_id = frame.capture_id
+        self._rows.append(_observe(frame))
+        while now - self._rows[0].ms > self._lookback:
+            self._rows.popleft()
+        if len(self._rows) < 4 or now < self._next_score or not self._rows[-1].scale.any():
+            return None
+        self._next_score = now + SCORE_INTERVAL_MS
+        label = self._score(_Timeline(list(self._rows)), now)
+        if label is not None:
+            self._rows.clear()
+            self._next_score = now + 700
+        return label
+
+    def _score(self, timeline: _Timeline, now: int) -> str | None:
+        raise NotImplementedError
+
+
+class SequenceMatcher(SequenceStream):
     """Events are emitted only after a recent window matches a moving template."""
 
     def __init__(self, templates: tuple[SequenceTemplate, ...] = ()) -> None:
@@ -171,35 +208,13 @@ class SequenceMatcher:
                        np.stack([t.present for t in items]), np.array([t.motion for t in items]))
             for duration, items in grouped.items()
         }
-        self._lookback = int(max((duration for duration, _ in grouped), default=0)
-                             * max(SPEED_WINDOWS)) + MAX_GAP_MS
-        self._rows: deque[_Observation] = deque()
-        self.reset()
+        super().__init__(max((duration for duration, _ in grouped), default=0))
 
     @classmethod
     def from_sequences(cls, sequences: tuple[SigningSequence, ...]) -> SequenceMatcher:
         return cls(tuple(result for seq in sequences if (result := SequenceTemplate.from_sequence(seq)) is not None))
 
-    def reset(self) -> None:
-        self._rows.clear()
-        self._capture_id: str | None = None
-        self._next_score = 0
-
-    def update(self, frame: FrameData) -> str | None:
-        now = frame.capture_ms
-        if not self._groups or now is None or frame.capture_id is None:
-            return None
-        if (frame.capture_id != self._capture_id
-                or (self._rows and not 0 < now - self._rows[-1].ms <= MAX_GAP_MS)):
-            self.reset()
-        self._capture_id = frame.capture_id
-        self._rows.append(_observe(frame))
-        while now - self._rows[0].ms > self._lookback:
-            self._rows.popleft()
-        if len(self._rows) < 4 or now < self._next_score or not self._rows[-1].scale.any():
-            return None
-        self._next_score = now + SCORE_INTERVAL_MS
-        timeline = _Timeline(list(self._rows))
+    def _score(self, timeline: _Timeline, now: int) -> str | None:
         scores: dict[str, float] = {}
         windows: dict[tuple[int, tuple[bool, bool]], tuple[np.ndarray, np.ndarray, float]] = {}
         for (duration, sides), (labels, templates, expected, motions) in self._groups.items():
@@ -233,7 +248,5 @@ class SequenceMatcher:
         ranked = sorted(scores.items(), key=lambda item: item[1])
         if (ranked and ranked[0][1] <= MAX_DISTANCE
                 and (len(ranked) == 1 or ranked[1][1] - ranked[0][1] >= LABEL_MARGIN)):
-            self._rows.clear()
-            self._next_score = now + 700
             return str(ranked[0][0])
         return None

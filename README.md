@@ -15,7 +15,7 @@ in the other.
 > signing sequences and static poses in one Train dataset. Track Mode can
 > import the dataset ZIP and match both static hand poses and practiced signing
 > sequences in the preview. Train Mode can also fit a local model for still
-> hand poses.
+> hand poses and moving signs.
 
 ------------------------------------------------------------------------
 
@@ -25,7 +25,7 @@ in the other.
 -   **Language:** Python
 -   **Interface:** PySide6
 -   **Computer vision:** OpenCV and MediaPipe Tasks
--   **Data:** JSON and CSV landmark exports; ZIP datasets with JSON Lines
+-   **Data:** ZIP training datasets and portable JSON recognition models
 -   **Execution:** Local and offline after the model files are installed
 -   **Current focus:** Hand, body and face tracking and dataset collection
 
@@ -54,9 +54,9 @@ in the other.
     features. Inspect, validate, or delete saved sequences.
 -   One Train dataset table for poses and signing sequences, with full ZIP
     export and import in Track Mode.
--   Local still-pose model training from the working dataset or a Train export.
-    Track can switch between the saved model and matching examples.
--   JSON and CSV export for landmark recordings and pose-only training datasets.
+-   Local model training for still poses and signing sequences from the working
+    dataset or a Train ZIP. Track can switch between the saved model and
+    matching examples.
 -   Background camera processing so the interface remains responsive.
 -   Camera and tracking settings, including camera index, maximum hands and faces,
     confidence thresholds, resolution and mirrored preview.
@@ -83,7 +83,7 @@ skeleton. 2. Landmark panel showing the 21 points for a detected hand.
                                                      in-app picker (system portal on
                                                      Wayland)
   Numerical operations   NumPy                       Image and landmark operations
-  Data export            Python JSON / CSV           Stores recorded landmark data
+  Data export            ZIP and JSON               Shares datasets and recognition models
   Testing                pytest                      Automated test suite
 
 ## Architecture
@@ -141,7 +141,7 @@ TrackingPipeline (MediaPipe hand, body and face)
 FrameData  --> Sequence recorder --> Local samples --> ZIP + features
   |------------------------------|
   v                              v
-Recorder / UI panels        Skeleton drawing
+UI panels                   Skeleton drawing
                                  |
                                  v
                             Camera preview
@@ -288,35 +288,37 @@ all three real detectors on a blank frame without opening a camera.
     Detection and recording keep running. Try **Stabilize hand overlay** if
     points jitter while your hand is still. See the [hand tracking benchmark](docs/hand-tracking-benchmark.md)
     to compare sources and detection settings.
-6.  In **Track Mode**, select **Start recording** to record a landmark
-    session. The same button stops recording.
-7.  In **Train Mode**, select **Capture current pose**, then choose a
+6.  In **Train Mode**, select **Capture current pose**, then choose a
     Greek letter or enter a custom label. Cancelling the label dialog
     discards the capture.
-8.  Export a Track recording as JSON or CSV. In Train, select
-    **Export dataset ZIP** to export the entire dataset. JSON and CSV are
-    also available when the Train dataset contains only poses.
-9.  Switch to **Track Mode** to match live poses against the saved Train
+7.  In Train, select **Export dataset ZIP** to export the entire dataset,
+    including pose-only datasets.
+8.  Switch to **Track Mode** to match live poses against the saved Train
     dataset. To use a different dataset, select **Import training data**
     and open a Train ZIP or pose JSON export. Track shows how many poses
     and sequences it loaded. Live matching uses the pose and motion examples
     and shows the detected label in the preview. The import lasts for the
     current session and leaves the saved Train dataset unchanged.
 
-To try a trained still-pose model, select **Train → Train recognition
-model…** and choose the current dataset or a Train JSON or ZIP export.
-Capture each pose at least five times, with at least two eligible labels
-using the same number of hands. Make each capture a fresh performance and
-vary the angle or distance a little. The app lists which labels it trained
-on and which need more examples.
+To train a model, select **Train → Train recognition model…** and choose the
+current dataset or a Train ZIP. Older pose JSON exports can still be imported.
+For still poses, capture each pose at least five times, with at least two
+eligible labels using the same number of hands. For moving signs, record at
+least three usable sequences per label with the same hand or hands. Record
+one complete sign per sequence and keep the hands visible. The app lists
+which labels it trained on and which need more examples.
 
-After training, Track uses **Trained model** for still poses. Switch to
-**Match examples** at any time. New app sessions start in **Match examples**;
-select **Trained model** to use the saved model again. The model stays on
-the device under the SignBridge user data directory at
-`models/static_pose.json`. Training replaces that file when it succeeds.
-Model selection does not change how Track matches moving signs. See the
-[still-pose benchmark](docs/pose-recognition-benchmark.md) to compare the
+After training, Track uses **Trained model** for whichever types it learned:
+still poses, moving signs, or both. It uses example matching for a type the
+model wasn’t trained on. Switch to **Match examples** at any time. New app
+sessions start in **Match examples**; select **Trained model** to use the saved
+model again. In Train, open
+**Manage model** to export a model as JSON, import a model from another
+device, or remove the saved model. SignBridge keeps one model on the device.
+Training replaces it with the eligible parts of the chosen dataset, and
+importing replaces it with the selected model. **Clear dataset** keeps
+the model, and **Remove saved model** keeps the dataset and exported files.
+See the [still-pose benchmark](docs/pose-recognition-benchmark.md) to compare the
 two recognizers on clips they haven't seen.
 
 To collect motion in **Train Mode**, open **Signing sequences…** while
@@ -331,8 +333,7 @@ See the [sequence format and
 feature reference](docs/signing-sequences.md) for export and preprocessing details.
 
 The application releases the webcam and stops screen capture when capture is
-stopped or the window closes. If there is unexported recording data, the
-application asks before quitting.
+stopped or the window closes.
 
 ## Landmark data and exports
 
@@ -340,16 +341,9 @@ Train dataset ZIPs contain the static pose data and the original landmarks,
 quality summaries, and derived motion features for all signing sequences.
 If you saved JPEGs, you can choose to include them in the ZIP.
 
--   **Track JSON** preserves session metadata and timestamps, including
-    frames without detections. Frames can also contain body landmarks, optional
-    world coordinates, and face landmarks, blendshapes and transforms.
--   **Train JSON** preserves labeled samples and their metadata. Train Mode
+-   **Pose data inside the ZIP** preserves labeled samples and their metadata. Train Mode
     still requires at least one hand and stores any body and face data from
     the same frame. Existing version 1.0 datasets can still be imported.
--   **CSV** keeps the original headers for hand-only exports. When other
-    modalities are present, columns are appended and rows identify pose,
-    world pose, face, blendshape or transform values. JSON with body or face
-    data uses schema version 1.1.
 
 See the [export field reference](docs/architecture.md#data-formats) for details.
 The working dataset is saved locally after every accepted label at:
@@ -438,9 +432,8 @@ The roadmap shows what is available today and what is planned.
                           for a small set of GSL  
                           signs                   validation across signers planned
 
-  4                       Dynamic sign            Planned
-                          recognition using       
-                          temporal models         
+  4                       Dynamic sign            Isolated-sign training available;
+                          recognition             validation across signers planned
 
   5                       Use body and facial     Planned
                           cues in recognition

@@ -86,8 +86,6 @@ class SettingsDialog(QDialog):
         )
         self.stabilize_hand_overlay.setEnabled(config.show_landmark_overlay)
         self.show_landmark_overlay.toggled.connect(self.stabilize_hand_overlay.setEnabled)
-        self.empty = QCheckBox("Record frames without landmarks")
-        self.empty.setChecked(config.record_empty_frames)
 
         for control in (self.camera, self.hands, self.detect, self.faces, self.pose_detect,
                         self.face_detect, self.presence, self.tracking):
@@ -115,9 +113,6 @@ class SettingsDialog(QDialog):
         form.addRow(_row_label("Maximum faces"), self.faces)
         form.addRow(_row_label("Presence threshold"), self.presence)
         form.addRow(_row_label("Tracking threshold"), self.tracking)
-        form.addRow(_rule())
-        form.addRow(_section_title("Recording"))
-        form.addRow(self.empty)
 
         panel = QFrame()
         panel.setObjectName("panel")
@@ -169,7 +164,6 @@ class SettingsDialog(QDialog):
             mirror_display=self.mirror.isChecked(),
             show_landmark_overlay=self.show_landmark_overlay.isChecked(),
             stabilize_hand_overlay=self.stabilize_hand_overlay.isChecked(),
-            record_empty_frames=self.empty.isChecked(),
         )
         cfg.validate()
         return cfg

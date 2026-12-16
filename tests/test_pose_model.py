@@ -170,3 +170,75 @@ def test_failed_retraining_keeps_saved_model_and_invalid_model_falls_back(tmp_pa
         assert "Could not load" in reopened.pose_recognizer.toolTip()
     finally:
         reopened.close()
+
+
+def test_manage_model_exports_removes_and_imports_without_touching_dataset(tmp_path, monkeypatch, qapp):
+    working = tmp_path / "working.json"
+    export_training_json(dataset(), working)
+    window = MainWindow(AppConfig(), training_store=TrainingDatasetStore(working))
+    exported = tmp_path / "portable.json"
+    monkeypatch.setattr(QInputDialog, "getItem", lambda *args, **kwargs: (args[3][0], True))
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(exported), ""))
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(exported), ""))
+    try:
+        window.mode_selector.train_button.click()
+        panel = window.train_panel
+        assert panel.import_model_action.isEnabled()
+        assert not panel.export_model_action.isEnabled()
+        assert not panel.remove_model_action.isEnabled()
+        panel.train_model_btn.click()
+        wait_for_training(window, qapp)
+
+        assert panel.export_model_action.isEnabled()
+        panel.export_model_action.trigger()
+        wait_for_training(window, qapp)
+        assert PoseRecognitionModel.load(exported).match((hand("A"),), 1.0) == "A"
+
+        monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.No)
+        panel.remove_model_action.trigger()
+        assert window._pose_model_path.is_file()
+        assert window.pose_recognizer.currentData() == "model"
+
+        monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
+        panel.remove_model_action.trigger()
+        wait_for_training(window, qapp)
+        assert not window._pose_model_path.exists()
+        assert exported.is_file()
+        assert window.training_store.sample_count == 14
+        assert window.pose_recognizer.currentData() == "examples"
+        assert window.pose_recognizer.findData("model") == -1
+
+        panel.import_model_action.trigger()
+        wait_for_training(window, qapp)
+        assert window.pose_recognizer.currentData() == "model"
+        assert PoseRecognitionModel.load(window._pose_model_path).match((hand("B"),), 1.0) == "B"
+        assert "Model imported" in panel.model_status.text()
+
+        panel.clear_btn.click()
+        assert window.training_store.sample_count == 0
+        assert window._pose_model_path.is_file()
+        assert window.pose_recognizer.currentData() == "model"
+    finally:
+        window.close()
+
+
+def test_bad_import_keeps_previous_model(tmp_path, monkeypatch, qapp):
+    window = MainWindow(AppConfig())
+    model, _ = train_pose_model(dataset())
+    model.save(window._pose_model_path)
+    window._set_pose_model(model)
+    original = window._pose_model_path.read_bytes()
+    invalid = tmp_path / "not-a-model.json"
+    invalid.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(invalid), ""))
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args[1]))
+    try:
+        window.train_panel.import_model_action.trigger()
+        wait_for_training(window, qapp)
+        assert warnings == ["Model import failed"]
+        assert window._pose_model_path.read_bytes() == original
+        assert window._pose_model is model
+    finally:
+        window.close()

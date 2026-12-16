@@ -6,7 +6,7 @@ unmirrored BGR frame to one MediaPipe RGB image and sends it to all detectors
 with the same strictly increasing monotonic timestamp in milliseconds.
 `FrameData` carries a capture ID, frame number, that timestamp, and the Unix
 timestamp measured before inference. Preview backpressure drops image updates
-while every processed result remains available to both recorders. The worker
+while every processed result remains available to the sequence recorder. The worker
 releases the source and all initialized detectors when capture ends, including
 when a later detector fails to initialize.
 
@@ -32,7 +32,7 @@ All detected points are available for recording, including points omitted from
 the overlay.
 
 Train Mode's **Signing sequences** dialog records motion independently of
-Track recordings and single-frame pose capture. The worker feeds it before
+single-frame pose capture. The worker feeds it before
 drawing overlays. The recorder samples landmarks, notes interruptions between
 retained frames, and optionally encodes the same source frame as a JPEG. Its
 lock covers only capture state; the GUI can detach a recording while the
@@ -50,7 +50,7 @@ feature definitions.
 and `faces` to an empty tuple. Image coordinates refer to the unmirrored
 source; an occluded or out-of-frame point may extend past the image bounds.
 
-**Track JSON.** The top-level and metadata schema versions are 1.1 if body
+**Legacy Track JSON.** The top-level and metadata schema versions are 1.1 if body
 or face data is present and 1.0 for hand-only files. The existing `hands` field
 and session metadata are preserved. Frames may contain a `pose` object with
 `landmarks` and optional `world_landmarks` (empty if unavailable), and a
