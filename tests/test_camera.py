@@ -53,8 +53,12 @@ def test_worker_reports_missing_camera_and_exits(monkeypatch, tmp_path):
     assert len(errors) == 1 and "camera" in errors[0].lower()
 
 
-def test_hiding_the_preview_overlay_keeps_landmarks_in_results_and_sequences(frame_factory):
+def test_hiding_the_preview_overlay_keeps_landmarks_in_results_and_sequences(monkeypatch, frame_factory):
     frames = iter(np.zeros((96, 160, 3), dtype=np.uint8) for _ in range(2))
+    # Keep the synthetic capture cadence independent of preview and tracker startup time.
+    times = iter((0.0, 0.033, 0.034, 0.066, 0.067))
+    monkeypatch.setattr(camera_worker, "time", SimpleNamespace(monotonic=lambda: next(times),
+                                                              time=lambda: 100.0))
 
     def read():
         frame = next(frames, None)
