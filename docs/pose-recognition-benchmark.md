@@ -37,6 +37,23 @@ Use `--model` to point to a different saved model. The script runs both
 recognizers on the same MediaPipe output and reports per-label precision
 and recall by annotated frame. False labels per minute counts runs of a
 wrong displayed label, including labels displayed during a `null` range.
+
+The trained model also reports `decision_diagnostics`: counts of annotated
+frames grouped by `expected`, `top_label` (before rejection), `prediction`
+(after rejection), and `reason`. For example:
+
+```json
+{"expected": "Α", "top_label": "Α", "prediction": null, "reason": "too_far", "frames": 12}
+```
+
+Here Α won on 12 frames but was too far from the learned pose to be shown.
+`low_margin` means the top two scores were too close; `accepted` means a
+letter was shown, which can still be wrong. `no_hands`,
+`no_model_for_hand_count`, `missing_aspect_ratio`, and `invalid_hand_input`
+mean no letter was scored. A `null` expected label means background, so
+any non-null prediction in that row is a false detection. These reasons
+identify which check stopped a prediction, not why a hand was missed.
+
 It also reports recognition latency and estimated tracking plus recognition
 throughput, excluding video decoding, drawing, and display. Compare actual
 preview FPS in Track with each recognizer on the same live source before

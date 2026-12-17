@@ -19,12 +19,12 @@ from signbridge.vision.face_tracker import FaceTracker
 from signbridge.vision.hand_tracker import HandTracker
 from signbridge.vision.pipeline import TrackingPipeline
 from signbridge.vision.pose_matcher import PoseMatcher
-from signbridge.vision.pose_model import PoseRecognitionModel, default_pose_model_path
+from signbridge.vision.pose_model import PoseDecision, PoseRecognitionModel, default_pose_model_path
 from signbridge.vision.pose_tracker import PoseTracker
 
 
 class Measurements:
-    def __init__(self) -> None:
+    def __init__(self, *, diagnostics: bool = False) -> None:
         self.expected: Counter[str] = Counter()
         self.predicted: Counter[str] = Counter()
         self.correct: Counter[str] = Counter()
@@ -32,8 +32,14 @@ class Measurements:
         self.annotated_seconds = 0.0
         self.previous_false: str | None = None
         self.times: list[float] = []
+        self.decisions: Counter[tuple[str | None, PoseDecision]] | None = Counter() if diagnostics else None
 
-    def add(self, expected: str | None, predicted: str | None, seconds: float) -> None:
+    def add(
+        self, expected: str | None, predicted: str | None, seconds: float,
+        decision: PoseDecision | None = None,
+    ) -> None:
+        if self.decisions is not None and decision is not None:
+            self.decisions[expected, decision] += 1
         self.annotated_seconds += seconds
         if expected is not None:
             self.expected[expected] += 1
@@ -47,7 +53,7 @@ class Measurements:
         self.previous_false = false
 
     def report(self, pipeline_seconds: float) -> dict:
-        return {
+        report = {
             "labels": {
                 label: {
                     "expected_frames": self.expected[label],
@@ -61,6 +67,13 @@ class Measurements:
             "recognition_ms_p95": float(np.percentile(self.times, 95)) * 1000,
             "tracking_and_recognition_fps": len(self.times) / (pipeline_seconds + sum(self.times)),
         }
+        if self.decisions is not None:
+            report["decision_diagnostics"] = [
+                {"expected": expected, "top_label": decision.top_label, "prediction": decision.prediction,
+                 "reason": decision.reason, "frames": count}
+                for (expected, decision), count in self.decisions.most_common()
+            ]
+        return report
 
 
 def read_clips(manifest: Path):
@@ -118,10 +131,15 @@ def replay(clip, segments, config, recognizers, metrics) -> float:
             for name, recognizer in recognizers.items():
                 values = metrics[name]
                 started = perf_counter()
-                predicted = recognizer.match(frame.hands, frame.aspect_ratio)
+                if isinstance(recognizer, PoseRecognitionModel):
+                    decision = recognizer.diagnose(frame.hands, frame.aspect_ratio)
+                    predicted = decision.prediction
+                else:
+                    decision = None
+                    predicted = recognizer.match(frame.hands, frame.aspect_ratio)
                 values.times.append(perf_counter() - started)
                 if annotated:
-                    values.add(segments[segment][2], predicted, 1 / fps)
+                    values.add(segments[segment][2], predicted, 1 / fps, decision)
                 else:
                     values.previous_false = None
         if number < segments[-1][1]:
@@ -142,7 +160,7 @@ def main() -> None:
         if not baseline.has_usable_poses:
             raise ValueError("The dataset has no usable pose examples.")
         recognizers = {"examples": baseline, "model": PoseRecognitionModel.load(args.model)}
-        metrics = {name: Measurements() for name in recognizers}
+        metrics = {name: Measurements(diagnostics=name == "model") for name in recognizers}
         config = AppConfig.load(args.settings)
         seconds = sum(replay(clip, segments, config, recognizers, metrics)
                       for clip, segments in read_clips(args.manifest))

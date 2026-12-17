@@ -52,6 +52,13 @@ class PoseModelGroup:
 
 
 @dataclass(frozen=True)
+class PoseDecision:
+    top_label: str | None
+    prediction: str | None
+    reason: str
+
+
+@dataclass(frozen=True)
 class PoseRecognitionModel:
     groups: dict[int, PoseModelGroup]
     sequence: SequenceRecognitionModel | None = None
@@ -66,19 +73,29 @@ class PoseRecognitionModel:
         return f"Still poses: {self.label_count} labels · Moving signs: {self.sequence.label_count}"
 
     def match(self, hands: tuple[HandData, ...], aspect_ratio: float | None = None) -> str | None:
+        return self.diagnose(hands, aspect_ratio).prediction
+
+    def diagnose(self, hands: tuple[HandData, ...], aspect_ratio: float | None = None) -> PoseDecision:
+        if not hands:
+            return PoseDecision(None, None, "no_hands")
         group = self.groups.get(len(hands))
-        if group is None or (group.corrected and aspect_ratio is None):
-            return None
+        if group is None:
+            return PoseDecision(None, None, "no_model_for_hand_count")
+        if group.corrected and aspect_ratio is None:
+            return PoseDecision(None, None, "missing_aspect_ratio")
         features = _features(hands, aspect_ratio if group.corrected else 1.0)
         if features is None:
-            return None
+            return PoseDecision(None, None, "invalid_hand_input")
         scores = features @ group.weights + group.bias
         best = int(scores.argmax())
+        top = group.labels[best]
         second = np.partition(scores, -2)[-2]
         if scores[best] - second < MIN_SCORE_MARGIN:
-            return None
+            return PoseDecision(top, None, "low_margin")
         distance = np.sqrt(np.mean(np.square(features - group.centers[best])))
-        return group.labels[best] if distance <= group.radii[best] else None
+        if distance <= group.radii[best]:
+            return PoseDecision(top, top, "accepted")
+        return PoseDecision(top, None, "too_far")
 
     def save(self, path: Path) -> None:
         document = {
